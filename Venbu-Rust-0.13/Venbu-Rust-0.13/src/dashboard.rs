@@ -16,7 +16,7 @@ pub struct State{
  supplement_existing:bool,
 }
 impl State{
- pub(crate) fn import_label(&self,mc:&str)->String{let name=self.selected_launcher.map(|l|l.label()).unwrap_or("Import");format!("{name} · {mc}")}
+ pub(crate) fn import_label(&self,mc:&str)->String{format!("Venbu Launcher · {mc}")}
 }
 fn selected_sources(candidates:&[discovery::Candidate],primary:usize,excluded:&std::collections::BTreeSet<usize>)->Vec<PathBuf>{
  let Some(first)=candidates.get(primary)else{return vec![]};let mut sources=vec![first.source.clone()];

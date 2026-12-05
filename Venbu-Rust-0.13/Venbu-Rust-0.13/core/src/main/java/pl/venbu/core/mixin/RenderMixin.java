@@ -9,6 +9,7 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(MinecraftClient.class)
 public abstract class RenderMixin {
@@ -39,6 +40,15 @@ public abstract class RenderMixin {
  @Unique private boolean venbu$timing,venbu$wasActive,venbu$chunkArmed;
  @Unique private java.lang.ref.WeakReference<Object> venbu$lastWorld=new java.lang.ref.WeakReference<>(null);
  @Unique private int venbu$effectiveTarget=120,venbu$lastMask=-1,venbu$actualMask;
+
+ @Inject(method="getWindowTitle",at=@At("RETURN"),cancellable=true)
+ private void venbu$brandWindow(CallbackInfoReturnable<String> cir){
+  if(!Boolean.getBoolean("venbu.launcher"))return;
+  String title=cir.getReturnValue();
+  if(title!=null&&title.startsWith("Venbu Launcher | Minecraft"))return;
+  String game=title!=null&&title.startsWith("Minecraft")?title:("Minecraft "+System.getProperty("venbu.gameVersion","")).trim();
+  cir.setReturnValue("Venbu Launcher | "+game);
+ }
 
  @Inject(method="render",at=@At("HEAD"))
  private void venbu$render(boolean tick,CallbackInfo ci){

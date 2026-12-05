@@ -169,7 +169,7 @@ pub fn status(app:&mut App,ctx:&egui::Context){
  if app.status_open{
   let mut open=app.status_open;
   egui::Window::new(tr("Szczegóły operacji")).open(&mut open).default_width(560.).resizable(true).show(ctx,|ui|{
-   let text=tr(&app.status);let mut lines=Vec::new();for line in text.lines(){let chars=line.chars().collect::<Vec<_>>();if chars.is_empty(){lines.push(String::new());}else{for part in chars.chunks(74){lines.push(part.iter().collect::<String>());}}}let (first,end)=page_range(ui,&mut app.status_page,lines.len(),12);for line in &lines[first..end]{ui.label(line);}
+   egui::ScrollArea::vertical().id_salt("operation-details-text").max_height(280.).auto_shrink([false,true]).show(ui,|ui|{ui.add(egui::Label::new(tr(&app.status)).wrap());});
    if let Some(dir)=app.foreign_repair.clone().filter(|_|app.status.contains(crate::mod_library::FOREIGN_LAUNCHER_MESSAGE)){
     ui.separator();
     ui.label(egui::RichText::new(super::tr("Co zrobić?")).strong().size(18.).color(GOLD));
@@ -188,7 +188,7 @@ pub fn status(app:&mut App,ctx:&egui::Context){
     ui.horizontal_wrapped(|ui|{
      if ui.add_enabled(app.import_idle(),egui::Button::new(super::tr("Analizuj problem · Smart Repair"))).clicked(){app.diagnose_failed_launch(dir.clone(),ctx);}
      if ui.button(super::tr("Otwórz folder mods")).clicked(){let _=open_folder(&dir.join("mods"));}
-     if ui.button(super::tr("Przejdź do modów")).clicked(){app.tab=1;}
+     if ui.button(super::tr("Przejdź do modów")).clicked(){app.mod_search.clear();app.mod_page=0;app.mod_view=None;app.tab=1;open=false;}
     });
    }
    if ui.button(tr("Kopiuj tekst")).clicked(){ctx.copy_text(app.status.clone());}

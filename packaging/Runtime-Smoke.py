@@ -36,7 +36,7 @@ def read_tail(path):
         return f.read().decode("utf-8", errors="replace")
 
 def visible_window():
-    r = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "^Minecraft"],
+    r = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", r"^(Minecraft|Venbu Launcher \| Minecraft)"],
                        capture_output=True, text=True, timeout=5)
     return r.stdout.splitlines()[0].strip() if r.returncode == 0 and r.stdout.strip() else None
 
@@ -68,6 +68,7 @@ def run_case(safe, attempt=1):
     env["ALSOFT_DRIVERS"] = "null"
     env["JAVA_TOOL_OPTIONS"] = " ".join([
         "-Dvenbu.runtimeSmoke=true", "-Dvenbu.safeMode=" + str(safe).lower(),
+        "-Dvenbu.launcher=true", "-Dvenbu.gameVersion=" + MC,
         "-Dvenbu.metrics=" + str(not safe).lower(),
         "-Dvenbu.adaptive=" + str(not safe).lower(), "-Dvenbu.modules=15",
         "-Dvenbu.smartChunks=true", "-Dvenbu.experimentalHudCache=true",
@@ -102,6 +103,9 @@ def run_case(safe, attempt=1):
                 time.sleep(2)
             else:
                 raise RuntimeError(label + ": title-window/resource readiness timed out")
+            title = subprocess.check_output(["xdotool", "getwindowname", window], text=True, timeout=5).strip()
+            if not safe and not title.startswith("Venbu Launcher | Minecraft"):
+                raise RuntimeError("Venbu window branding missing: " + title)
             if safe:
                 press_shift(window)
                 for _ in range(10):

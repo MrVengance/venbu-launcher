@@ -80,6 +80,9 @@ pub fn describe(path:&Path)->R<ModFile>{
 }
 // Separate runtime files from the complete, recursive library.
 pub fn is_root_mod(dir:&Path,m:&ModFile)->bool{m.path.parent()==Some(dir.join("mods").as_path())}
+// Show unreadable active runtime files even if no Minecraft version can be inferred.
+fn blocking_metadata(m:&ModFile)->bool{m.enabled&&m.error.is_some()&&!m.ids.contains("venbu_core")}
+pub fn unverified_active(rows:&[ModFile])->Vec<String>{rows.iter().filter(|m|blocking_metadata(m)).take(20).map(|m|format!("{}\n  {}",m.name,m.error.as_deref().unwrap_or("Unknown metadata error"))).collect()}
 fn walk(root:&Path,recursive:bool,depth:usize,budget:&mut usize,rows:&mut Vec<ModFile>,previous:&HashMap<&Path,&ModFile>)->R<()>{
  if depth>64{return Err("Przekroczono limit 64 poziomów folderów modów".into())}
  if !plain(root)?.is_dir(){return Err("Nieprawidłowy folder mods".into())}
@@ -144,7 +147,7 @@ impl LibraryView{
  // The live launcher always uses the game version; do not generate other folder tabs.
  pub fn current_only(rows:std::sync::Arc<Vec<ModFile>>,dir:&Path,query:&str,filter:usize,current:&str,_groups:Option<std::sync::Arc<Vec<(String,usize)>>>) -> Self{
   let root=dir.join("mods");
-  let mut candidates=rows.iter().enumerate().filter(|(_,m)|m.path.starts_with(&root)&&!managed_component(m)&&version_matches(dir,m,current)).map(|(i,_)|i).collect::<Vec<_>>();
+  let mut candidates=rows.iter().enumerate().filter(|(_,m)|m.path.starts_with(&root)&&!managed_component(m)&&(version_matches(dir,m,current)||(is_root_mod(dir,m)&&blocking_metadata(m)))).map(|(i,_)|i).collect::<Vec<_>>();
   // Runtime copies take priority; archived sets never appear. Stable ordering
   // ensures searching or changing filters cannot select another copy of a mod.
   candidates.sort_by_key(|&i|{let m=&rows[i];(if is_root_mod(dir,m){if m.enabled{0}else{1}}else if m.enabled{2}else{3},i)});
@@ -154,7 +157,7 @@ impl LibraryView{
    else{if m.ids.iter().any(|id|seen.contains(&id.to_ascii_lowercase()))&&!(is_root_mod(dir,m)&&m.enabled){continue}seen.extend(m.ids.iter().map(|id|id.to_ascii_lowercase()));}
    chosen.push(i);
   }
-  chosen.sort_unstable();
+  chosen.sort_unstable_by_key(|&i|(if is_root_mod(dir,&rows[i])&&blocking_metadata(&rows[i]){0}else{1},i));
   let groups=std::sync::Arc::new(vec![(current.to_owned(),chosen.len())]);
   let mut on=0;let mut off=0;let mut visible=Vec::new();
   for &i in &chosen{let m=&rows[i];let direct=is_root_mod(dir,m);
@@ -386,7 +389,7 @@ pub fn dependency_report(dir:&Path,mc:&str,loader:&str)->R<String>{
  for m in rows.iter().filter(|m|m.enabled){
   for id in m.required.difference(&provided){let disabled=rows.iter().find(|r|!r.enabled&&r.ids.contains(id));findings.push(if let Some(d)=disabled{format!("Plik: {} | Możliwa brakująca zależność: {id}. Znaleziono wyłączony plik {}. Sprawdź zgodność przed jego włączeniem.",m.name,d.name)}else{format!("Plik: {} | Możliwa brakująca zależność: {id}. Sprawdź wymagania autora i zainstaluj zgodną wersję; zależność może być wbudowana.",m.name)});}
  }
- for m in rows.iter().filter(|m|m.enabled&&m.error.is_some()){findings.push(format!("Plik: {} | Nie można odczytać metadanych. Sprawdź, czy JAR nie jest uszkodzony lub nie należy do innego loadera.",m.name));}
+ for m in rows.iter().filter(|m|m.enabled&&m.error.is_some()){findings.push(format!("Plik: {} | Nie można odczytać metadanych: {}. Sprawdź, czy JAR nie jest uszkodzony lub nie należy do innego loadera.",m.name,m.error.as_deref().unwrap_or("Unknown metadata error")));}
  if findings.is_empty(){Ok("Nie wykryto znanych konfliktów ani brakujących zależności najwyższego poziomu. Nie gwarantuje to zgodności wszystkich modów.".into())}
  else{findings.truncate(100);Ok(findings.join("\n"))}
 }
@@ -513,3 +516,7 @@ pub fn disable_ordinary_for_diagnostics(dir:&Path)->R<String>{
 #[cfg(test)]mod final_compatibility_tests{use super::*;#[test]fn only_unambiguous_fabric_ranges_are_blocking(){assert!(hard_version_rule(">=1.21.1 <1.21.4","fabric"));assert!(!hard_version_rule(">=1.21.1 <1.21.4","forge"));assert!(!hard_version_rule("~1.21.1","fabric"));assert!(!hard_version_rule(">=1.21.1 || 1.21.4","fabric"));assert_eq!(version_rule(">=1.21.1 <1.21.4","1.21.4"),Some(false));}}
 
 #[cfg(test)]mod final_mod_search_tests{use super::*;#[test]fn searches_across_filename_and_id(){let root=Path::new("mods");let m=ModFile{path:root.join("Fabric-Example.jar"),name:"Fabric-Example.jar".into(),enabled:true,ids:BTreeSet::from(["example_id".into()]),loaders:BTreeSet::new(),mc_rules:vec![],required:BTreeSet::new(),error:None,stamp:None};assert!(mod_query_matches(&m,root,"fabric example_id"));assert!(!mod_query_matches(&m,root,"fabric absent"));assert!(mod_query_matches(&m,root,""));}}
+
+#[cfg(test)]mod unreadable_runtime_tests{use super::*;
+ #[test]fn broken_active_jar_is_visible_and_can_be_disabled_without_deleting_it(){let d=tempfile::tempdir().unwrap();let dir=d.path();let mods=dir.join("mods");fs::create_dir(&mods).unwrap();let p=mods.join("problematic-long-mod-name.jar");fs::write(&p,b"not a zip").unwrap();let rows=std::sync::Arc::new(scan(dir).unwrap());let report=unverified_active(&rows);assert_eq!(report.len(),1);assert!(report[0].contains("problematic-long-mod-name.jar"));assert!(report[0].contains(rows[0].error.as_ref().unwrap().as_str()));let v=LibraryView::current_only(rows,dir,"",0,"1.21.4",None);assert_eq!(v.visible.len(),1);assert_eq!(v.on,1);let off=crate::instances::toggle_mod(dir,&p).unwrap();assert_eq!(fs::read(off).unwrap(),b"not a zip");assert!(!p.exists());assert!(unverified_active(&scan(dir).unwrap()).is_empty());}
+}

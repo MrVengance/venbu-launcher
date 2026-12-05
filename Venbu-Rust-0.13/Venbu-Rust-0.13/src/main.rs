@@ -48,8 +48,10 @@ impl Config {
  fn folder_key(p:&Path)->PathBuf {p.canonicalize().unwrap_or_else(|_|p.to_path_buf())}
  fn same_folder(a:&Path,b:&Path)->bool {a==b||Self::folder_key(a)==Self::folder_key(b)}
  fn label(&self,p:&Path)->String {
-  self.folder_names.get(p).cloned()
-   .unwrap_or_else(||p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into_owned())
+  let name=self.folder_names.get(p).cloned().unwrap_or_else(||p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into_owned());
+  if name.eq_ignore_ascii_case("Ogulniega Minecraft"){return "Venbu Launcher".into()}
+  if let Some(suffix)=name.strip_prefix("Ogulniega · "){return format!("Venbu Launcher · {suffix}")}
+  name
  }
  fn remember_path(&mut self,p:PathBuf){
   if !self.known_folders.iter().any(|q|Self::same_folder(q,&p)){self.known_folders.push(p);}
@@ -416,7 +418,7 @@ impl App{
  }
  ui.vertical(|ui|{ui.set_width(ui.available_width());let title=row.ids.iter().next().map(String::as_str).unwrap_or(&row.name);let short=title.chars().take(64).collect::<String>();ui.add(egui::Label::new(egui::RichText::new(short).strong().size(15.)).truncate()).on_hover_text(title);
  let relative=row.path.strip_prefix(active_dir.join("mods")).or_else(|_|row.path.strip_prefix(&active_dir)).unwrap_or(&row.path).display().to_string();let name=relative.chars().take(100).collect::<String>();let state=if managed{tr("Zarządzany przez Venbu")}else if row.error.is_some(){tr("Nieznany mod")}else if nested{if row.enabled{tr("Podfolder · plik JAR")}else{tr("Podfolder · wyłączony plik")}}else if !compatible{tr("Inny modloader")}else if row.enabled{tr("Włączony")}else{tr("Wyłączony")};
- ui.add(egui::Label::new(egui::RichText::new(format!("{state}  ·  {name}")).size(11.).color(if compatible&&row.error.is_none(){color}else{ui_shell::GOLD})).truncate()).on_hover_text(&relative);});
+ ui.add(egui::Label::new(egui::RichText::new(format!("{state}  ·  {name}")).size(11.).color(if compatible&&row.error.is_none(){color}else{ui_shell::GOLD})).truncate()).on_hover_text(row.error.as_deref().unwrap_or(&relative));});
  });
  });});}});}
  }
@@ -503,6 +505,7 @@ ui.add_space(8.);ui.separator();ui.heading(tr("Wydajność"));centered_control(u
   assert!(c.remembered_at(&root).is_empty());assert_eq!(std::fs::read(p.join("mods/a.jar")).unwrap(),b"unchanged");
   c.set_active(p.clone());assert_eq!(c.remembered_at(&root),vec![p]);std::fs::remove_dir_all(root).unwrap();
  }
+ #[test]fn legacy_import_label_is_displayed_as_venbu(){let mut c=Config::default();let p=PathBuf::from("legacy-test");c.rename_folder(&p,"Ogulniega Minecraft").unwrap();assert_eq!(c.label(&p),"Venbu Launcher");c.rename_folder(&p,"Ogulniega · 1.21.4").unwrap();assert_eq!(c.label(&p),"Venbu Launcher · 1.21.4");c.rename_folder(&p,"My own profile").unwrap();assert_eq!(c.label(&p),"My own profile");}
  #[test]fn default_selection_preserves_previous_folders(){
   let mut c=Config::default();let first=PathBuf::from("test-folder-a");let second=PathBuf::from("test-folder-b");
   c.set_active(first.clone());c.set_active(second.clone());c.select_default();
