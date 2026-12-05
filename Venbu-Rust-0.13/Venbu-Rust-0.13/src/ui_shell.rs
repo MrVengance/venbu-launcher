@@ -168,6 +168,7 @@ pub fn status(app:&mut App,ctx:&egui::Context){
  });
  if app.status_open{
   let mut open=app.status_open;
+  let mut go_to_mods=false;
   egui::Window::new(tr("Szczegóły operacji")).open(&mut open).default_width(560.).resizable(true).show(ctx,|ui|{
    egui::ScrollArea::vertical().id_salt("operation-details-text").max_height(280.).auto_shrink([false,true]).show(ui,|ui|{ui.add(egui::Label::new(tr(&app.status)).wrap());});
    if let Some(dir)=app.foreign_repair.clone().filter(|_|app.status.contains(crate::mod_library::FOREIGN_LAUNCHER_MESSAGE)){
@@ -188,12 +189,12 @@ pub fn status(app:&mut App,ctx:&egui::Context){
     ui.horizontal_wrapped(|ui|{
      if ui.add_enabled(app.import_idle(),egui::Button::new(super::tr("Analizuj problem · Smart Repair"))).clicked(){app.diagnose_failed_launch(dir.clone(),ctx);}
      if ui.button(super::tr("Otwórz folder mods")).clicked(){let _=open_folder(&dir.join("mods"));}
-     if ui.button(super::tr("Przejdź do modów")).clicked(){app.mod_search.clear();app.mod_page=0;app.mod_view=None;app.tab=1;open=false;}
+     if ui.button(super::tr("Przejdź do modów")).clicked(){app.mod_search.clear();app.mod_page=0;app.mod_view=None;app.tab=1;go_to_mods=true;}
     });
    }
    if ui.button(tr("Kopiuj tekst")).clicked(){ctx.copy_text(app.status.clone());}
   });
-  app.status_open=open;
+  app.status_open=open&&!go_to_mods;
  }
 }
 pub fn page_header(ui:&mut egui::Ui,tab:usize){let (title,sub)=match tab{0=>(tr("Graj"),"Minecraft Java Edition"),1=>(tr("Mody"),tr("Biblioteka modów")),2=>(tr("Ustawienia"),tr("Dostosuj launcher do siebie")),3=>(tr("Narzędzia"),tr("Kopie zapasowe i naprawa gry")),_=>(tr("Aktualizacje"),tr("Zarządzaj wersją Venbu"))};ui.horizontal(|ui|{ui.label(egui::RichText::new(title).size(23.).strong());ui.label(egui::RichText::new(sub).size(12.).color(MUTED));});ui.add_space(4.);}
