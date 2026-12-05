@@ -304,8 +304,9 @@ jobs:
           if-no-files-found: error
   runtime-smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     strategy:
+      max-parallel: 2
       fail-fast: false
       matrix:
         include:

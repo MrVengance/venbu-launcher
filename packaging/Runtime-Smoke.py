@@ -60,9 +60,9 @@ def stop(process):
         os.killpg(process.pid, signal.SIGKILL)
         process.wait(timeout=10)
 
-def run_case(safe):
+def run_case(safe, attempt=1):
     label = "safe" if safe else "normal"
-    path = EVIDENCE / (label + ".log")
+    path = EVIDENCE / (label + ("" if attempt == 1 else f"-attempt-{attempt}") + ".log")
     env = os.environ.copy()
     env["LIBGL_ALWAYS_SOFTWARE"] = "1"
     env["ALSOFT_DRIVERS"] = "null"
@@ -134,7 +134,36 @@ def run_case(safe):
         finally:
             stop(proc)
 
+def dependency_failure(log):
+    return ("BUILD FAILED" in log and not ready(log) and not fatal(log) and
+            any(marker in log for marker in (
+                "Received status code 429",
+                "Could not resolve all artifacts for configuration 'classpath'",
+                "net.fabricmc.loom.util.download.DownloadException: Failed to download",
+                "Failed download after 3 attempts",
+            )))
+
+def run_with_dependency_retry(safe):
+    label = "safe" if safe else "normal"
+    for attempt in range(1, 4):
+        try:
+            run_case(safe, attempt)
+            return
+        except RuntimeError:
+            path = EVIDENCE / (label + ("" if attempt == 1 else f"-attempt-{attempt}") + ".log")
+            if attempt == 3 or not dependency_failure(read_tail(path)):
+                raise
+            delay = 30 * attempt
+            print(f"Dependency download failed; retry {attempt + 1}/3 in {delay}s", flush=True)
+            time.sleep(delay)
+
 class RecognitionTests(unittest.TestCase):
+    def test_dependency_retry(self):
+        self.assertTrue(dependency_failure("Could not resolve all artifacts for configuration 'classpath'\nBUILD FAILED"))
+        self.assertTrue(dependency_failure("Received status code 429\nBUILD FAILED"))
+        self.assertFalse(dependency_failure("IllegalClassLoadError\nReceived status code 429\nBUILD FAILED"))
+        self.assertFalse(dependency_failure("BUILD FAILED"))
+        self.assertFalse(dependency_failure("Received status code 429"))
     def test_crash_and_warning(self):
         self.assertTrue(fatal("Caused by: IllegalClassLoadError: ordinary class in mixin package"))
         self.assertFalse(fatal("WARN Error loading optional compatibility class"))
@@ -150,8 +179,8 @@ if __name__ == "__main__":
         result = EVIDENCE / "result.json"
         if result.exists():
             result.unlink()
-        run_case(False)
-        run_case(True)
+        run_with_dependency_retry(False)
+        run_with_dependency_retry(True)
         result.write_text(json.dumps({
             "schema": 1, "commit": os.environ["GITHUB_SHA"],
             "run_id": os.environ["GITHUB_RUN_ID"], "attempt": os.environ["GITHUB_RUN_ATTEMPT"],
