@@ -546,7 +546,7 @@ fn installed_versions(c:&reqwest::blocking::Client,rows:&[crate::mod_library::Mo
  }
  Ok(known)
 }
-pub(crate) pub(crate) fn safe_mod_filename(name:&str)->R<()>{
+pub(crate) fn safe_mod_filename(name:&str)->R<()>{
  let stem=name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();let reserved=matches!(stem.as_str(),"CON"|"PRN"|"AUX"|"NUL")||((stem.starts_with("COM")||stem.starts_with("LPT"))&&stem.len()==4&&matches!(stem.as_bytes()[3],b'1'..=b'9'));
  if reserved||name.len()>240||name.is_empty()||name.ends_with('.')||name.ends_with(' ')||name.chars().any(|c|c.is_control()||matches!(c,'/'|'\\'|':'|'*'|'?'|'"'|'<'|'>'|'|'))||Path::new(name).file_name().and_then(|s|s.to_str())!=Some(name){return Err("Nieprawidłowa nazwa pliku moda".into())}Ok(())
 }

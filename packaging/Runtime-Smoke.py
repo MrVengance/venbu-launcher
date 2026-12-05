@@ -127,6 +127,10 @@ def run_case(safe):
                     time.sleep(1)
                     if proc.poll() is not None or fatal(read_tail(path)) or not visible_window():
                         raise RuntimeError("Client became unhealthy after opening the manager")
+        except Exception:
+            print(f"--- {label} client log (tail) ---", file=sys.stderr, flush=True)
+            print(read_tail(path)[-24000:], file=sys.stderr, flush=True)
+            raise
         finally:
             stop(proc)
 
