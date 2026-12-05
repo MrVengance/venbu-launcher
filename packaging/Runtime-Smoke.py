@@ -145,16 +145,17 @@ def dependency_failure(log):
 
 def run_with_dependency_retry(safe):
     label = "safe" if safe else "normal"
-    for attempt in range(1, 4):
+    for attempt in range(1, 5):
         try:
             run_case(safe, attempt)
             return
         except RuntimeError:
             path = EVIDENCE / (label + ("" if attempt == 1 else f"-attempt-{attempt}") + ".log")
-            if attempt == 3 or not dependency_failure(read_tail(path)):
+            if attempt == 4 or not dependency_failure(read_tail(path)):
                 raise
-            delay = 30 * attempt
-            print(f"Dependency download failed; retry {attempt + 1}/3 in {delay}s", flush=True)
+            # Respect upstream rate limits; do not immediately repeat a burst.
+            delay = (120, 240, 480)[attempt - 1]
+            print(f"Dependency download failed; retry {attempt + 1}/4 in {delay}s", flush=True)
             time.sleep(delay)
 
 class RecognitionTests(unittest.TestCase):
