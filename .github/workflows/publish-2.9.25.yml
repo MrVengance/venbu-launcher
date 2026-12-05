@@ -16,8 +16,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: MrVengance/venbu-launcher
-      SOURCE_RUN: '47540944408'
-      SOURCE_SHA: '09ed32ee6de8babf4296a37de24aa5882ce52510'
+      SOURCE_RUN: '47565805108'
+      SOURCE_SHA: 'b00bcd48eca234e9735fb6d7a8b68cf58cd128cc'
       VERSION: '2.9.25'
     steps:
       - name: Require exact candidate and successful full CI
