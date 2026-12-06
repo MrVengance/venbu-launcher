@@ -1,0 +1,6 @@
+# Venbu 3.0.1 — OAuth integration acceptance
+
+- Microsoft Entra application registration for the existing Venbu public client ID must permit personal Microsoft accounts, a Mobile and desktop applications redirect URI of http://localhost, and the appropriate public-client delegated Xbox scope. The port is ephemeral. Do not add a client secret to a desktop app.
+- The system browser receives a PKCE S256 challenge, random state and loopback redirect. The listener binds only to 127.0.0.1. No password collection or manual device code.
+- The remember checkbox requests offline_access; tokens stay in the Windows-user DPAPI vault, never in settings or exported profiles. Existing records remain readable. Expired renewable records are kept for renewal. Revocation/consent errors require reauthentication; transient failures retain the previous account and retry with backoff.
+- Before public release: confirm the redirect registration in the owner account; perform actual Microsoft sign-in with an entitled account, including cancellation, MFA and any family/age restrictions. Test restart, real update, expiry, logout and disabled remembering. Confirm no secrets in logs. CI cannot certify the live OAuth registration.

@@ -381,8 +381,8 @@ fn java(c:&reqwest::blocking::Client,root:&Path,major:u64)->R<PathBuf>{
  let _=fs::remove_file(archive);let _=fs::remove_dir_all(stage);result
 }
 #[derive(Clone)]
-pub struct Account{pub name:String,pub uuid:String,pub token:String,pub(crate) expires:std::time::Instant}
-impl Account{pub fn expired(&self)->bool{std::time::Instant::now()>=self.expires}}
+pub struct Account{pub name:String,pub uuid:String,pub token:String,pub(crate) expires:std::time::Instant,pub(crate) refresh_token:Option<String>}
+impl Account{pub fn expired(&self)->bool{std::time::Instant::now()>=self.expires}pub fn renewable(&self)->bool{self.refresh_token.is_some()}pub fn needs_refresh(&self)->bool{self.renewable()&&self.expires.saturating_duration_since(std::time::Instant::now())<=std::time::Duration::from_secs(300)}}
 fn valid_client_id(s:&str)->bool{
  s.len()==36&&s.bytes().enumerate().all(|(i,b)|if matches!(i,8|13|18|23){b==b'-'}else{b.is_ascii_hexdigit()})
 }
@@ -394,34 +394,30 @@ fn auth_status(response:reqwest::blocking::Response,stage:&str)->R<reqwest::bloc
  }
  Ok(response)
 }
-#[derive(Clone,Debug)]
-pub struct DeviceLogin{pub url:String,pub code:String}
-fn device_login_info(d:&Value)->R<DeviceLogin>{
- let url=reqwest::Url::parse(s(&d["verification_uri"])?)?;
- if url.scheme()!="https"||!matches!(url.host_str(),Some("microsoft.com"|"www.microsoft.com"|"login.microsoftonline.com"|"aka.ms"))||!url.username().is_empty()||url.password().is_some()||url.port().is_some(){return Err("Invalid Microsoft verification URL".into())}
- let code=s(&d["user_code"])?;
- if code.is_empty()||code.len()>32||!code.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'){return Err("Invalid Microsoft verification code".into())}
- Ok(DeviceLogin{url:url.to_string(),code:code.to_owned()})
+#[derive(Clone)]
+pub struct BrowserLogin{pub url:String}
+pub enum RefreshFailure{Reauthenticate,Temporary}
+fn auth_client()->R<reqwest::blocking::Client>{
+ Ok(reqwest::blocking::Client::builder().user_agent(concat!("VenbuLauncher/",env!("CARGO_PKG_VERSION"))).connect_timeout(std::time::Duration::from_secs(10)).timeout(std::time::Duration::from_secs(30)).redirect(reqwest::redirect::Policy::none()).build()?)
 }
-pub fn login(id:&str,notify:impl Fn(String),device:impl Fn(DeviceLogin),cancel:&std::sync::atomic::AtomicBool)->R<Account>{
- let cancelled=||cancel.load(std::sync::atomic::Ordering::Relaxed);
+pub fn login(id:&str,remember:bool,notify:impl Fn(String),browser:impl Fn(BrowserLogin),cancel:&std::sync::atomic::AtomicBool)->R<Account>{
  let id=id.trim();if !valid_client_id(id){return Err("Nieprawidłowy Microsoft OAuth Client ID".into())}
- let c=reqwest::blocking::Client::builder().user_agent(concat!("VenbuLauncher/",env!("CARGO_PKG_VERSION"))).connect_timeout(std::time::Duration::from_secs(10)).timeout(std::time::Duration::from_secs(30)).redirect(reqwest::redirect::Policy::none()).build()?;
- let d:Value=auth_status(c.post("https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode").form(&[("client_id",id),("scope","XboxLive.signin")]).send()?,"Microsoft device code")?.json()?;
- if cancelled(){return Err("Logowanie anulowane".into())}
- device(device_login_info(&d)?);
- let mut interval=d["interval"].as_u64().unwrap_or(5).clamp(5,60);let start=std::time::Instant::now();
- let ttl=d["expires_in"].as_u64().unwrap_or(900).min(1800);
- let ms=loop{
-  let remaining=ttl.saturating_sub(start.elapsed().as_secs());if remaining<=interval{return Err("Kod logowania wygasł".into())}
-  let wait=std::time::Instant::now()+std::time::Duration::from_secs(interval);
-  while std::time::Instant::now()<wait{if cancelled(){return Err("Logowanie anulowane".into())}std::thread::sleep(std::time::Duration::from_millis(100));}
-  if cancelled(){return Err("Logowanie anulowane".into())}
-  let response=c.post("https://login.microsoftonline.com/consumers/oauth2/v2.0/token").form(&[("client_id",id),("grant_type","urn:ietf:params:oauth:grant-type:device_code"),("device_code",s(&d["device_code"])?)]).send()?;
-  let status=response.status();let t:Value=response.json()?;
-  if status.is_success(){break s(&t["access_token"])?.to_owned()}
-  match t["error"].as_str(){Some("authorization_pending")=>{},Some("slow_down")=>interval=(interval+5).min(120),Some("authorization_declined"|"access_denied")=>return Err("Logowanie anulowane".into()),Some("expired_token")=>return Err("Kod logowania wygasł".into()),_=>return Err(format!("Microsoft token: HTTP {}",status.as_u16()).into())}
- };
+ let c=auth_client()?;
+ let tokens=crate::oauth_browser::authorize(&c,id,remember,|url|browser(BrowserLogin{url}),cancel)?;
+ minecraft_session(&c,&tokens.access,tokens.refresh,notify,cancel)
+}
+pub fn refresh_account(id:&str,old:&Account)->Result<Account,RefreshFailure>{
+ let Some(token)=old.refresh_token.as_deref()else{return Err(RefreshFailure::Reauthenticate)};
+ if !valid_client_id(id){return Err(RefreshFailure::Reauthenticate)}
+ let c=auth_client().map_err(|_|RefreshFailure::Temporary)?;
+ let tokens=crate::oauth_browser::renew(&c,id,token).map_err(|e|if e==crate::oauth_browser::RenewFailure::Reauthenticate{RefreshFailure::Reauthenticate}else{RefreshFailure::Temporary})?;
+ let cancel=std::sync::atomic::AtomicBool::new(false);
+ let account=minecraft_session(&c,&tokens.access,tokens.refresh.or_else(||Some(token.to_owned())),|_|{},&cancel).map_err(|_|RefreshFailure::Temporary)?;
+ if !account.uuid.eq_ignore_ascii_case(&old.uuid){return Err(RefreshFailure::Reauthenticate)}
+ Ok(account)
+}
+fn minecraft_session(c:&reqwest::blocking::Client,ms:&str,refresh_token:Option<String>,notify:impl Fn(String),cancel:&std::sync::atomic::AtomicBool)->R<Account>{
+ let cancelled=||cancel.load(std::sync::atomic::Ordering::Relaxed);
  if cancelled(){return Err("Logowanie anulowane".into())}
  notify("Weryfikacja Xbox Live…".into());
  let x:Value=auth_status(c.post("https://user.auth.xboxlive.com/user/authenticate").json(&serde_json::json!({"Properties":{"AuthMethod":"RPS","SiteName":"user.auth.xboxlive.com","RpsTicket":format!("d={ms}")},"RelyingParty":"http://auth.xboxlive.com","TokenType":"JWT"})).send()?,"Xbox Live")?.json()?;
@@ -436,7 +432,7 @@ pub fn login(id:&str,notify:impl Fn(String),device:impl Fn(DeviceLogin),cancel:&
  let name=s(&p["name"])?;let uuid=s(&p["id"])?;
  if name.is_empty()||name.len()>16||!name.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_')||uuid.len()!=32||!uuid.bytes().all(|b|b.is_ascii_hexdigit()){return Err("Nieprawidłowy profil Minecraft".into())}
  if cancelled(){return Err("Logowanie anulowane".into())}
- Ok(Account{name:name.into(),uuid:uuid.into(),token,expires})
+ Ok(Account{name:name.into(),uuid:uuid.into(),token,expires,refresh_token})
 }
 #[cfg(test)]mod auth_tests{use super::*;#[test]fn client_id_format(){assert!(valid_client_id("01234567-89ab-cdef-0123-456789abcdef"));assert!(!valid_client_id("not-an-id"));assert!(!valid_client_id("01234567-89ab-cdef-0123-456789abcdeg"));}}
 pub(crate) fn write_options(dir:&Path,bytes:&[u8])->R<()>{

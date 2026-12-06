@@ -63,22 +63,21 @@ pub(crate) fn show(app:&mut App,ctx:&egui::Context){
      }else{
       if let Some(cancel)=app.login_cancel.clone(){
        ui.horizontal_wrapped(|ui|{ui.spinner();ui.label(tr("Kontynuuj logowanie w przeglądarce"));});
-       if let Some(device)=app.login_device.clone(){
-        ui.label(tr("Wklej ten kod na stronie Microsoft."));
+       if let Some(device)=app.login_browser.clone(){
+        ui.label(tr("Po zalogowaniu wróć do Venbu. Nie wpisuj żadnego kodu."));
         ui.horizontal_wrapped(|ui|{
-         ui.label(egui::RichText::new(&device.code).monospace().strong().size(19.));
-         if ui.button(tr("Kopiuj kod")).clicked(){ctx.copy_text(device.code.clone());}
          if ui.button(tr("Otwórz przeglądarkę")).clicked(){ctx.open_url(egui::OpenUrl::new_tab(device.url.clone()));}
         });
        }
        if ui.add_enabled(!cancel.load(std::sync::atomic::Ordering::Relaxed),egui::Button::new(tr("Anuluj"))).clicked(){
-        cancel.store(true,std::sync::atomic::Ordering::Relaxed);app.login_device=None;
+        cancel.store(true,std::sync::atomic::Ordering::Relaxed);app.login_browser=None;
        }
       }else{
        if app.onboarding.attempted&&!app.status.is_empty(){
         let message=app.status.lines().next().unwrap_or("").chars().take(240).collect::<String>();
         ui.colored_label(ui_shell::GOLD,tr(&message));
        }
+       if ui.add_enabled(!busy,egui::Checkbox::new(&mut app.cfg.remember_accounts,tr("Zapamiętaj konto i odnawiaj sesję automatycznie"))).changed(){app.save();if app.settings_error.is_none(){app.persist_accounts();}}
        if action(ui,"Zaloguj Microsoft",!busy&&app.mod_scan.is_none()&&!app.cfg.client_id.trim().is_empty()){
         app.onboarding.attempted=true;app.begin_microsoft_login(ctx);
        }

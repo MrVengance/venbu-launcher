@@ -230,15 +230,13 @@ pub fn login_panel(app:&mut App,ctx:&egui::Context){
   ui.horizontal_wrapped(|ui|{
    ui.spinner();
    let cancelled=cancel.load(std::sync::atomic::Ordering::Relaxed);
-   ui.label(egui::RichText::new(if cancelled{tr("Anulowanie…")}else if app.login_device.is_some(){tr("Kontynuuj logowanie w przeglądarce")}else{tr(&app.status)}).size(17.).strong().color(GOLD));
+   ui.label(egui::RichText::new(if cancelled{tr("Anulowanie…")}else if app.login_browser.is_some(){tr("Kontynuuj logowanie w przeglądarce")}else{tr(&app.status)}).size(17.).strong().color(GOLD));
    if !cancelled{
-    if let Some(device)=&app.login_device{
-     ui.label(tr("Wklej ten kod na stronie Microsoft."));ui.label(tr("Kod logowania"));
-     ui.label(egui::RichText::new(&device.code).monospace().size(19.).strong());
-     if ui.button(tr("Kopiuj kod")).clicked(){ctx.copy_text(device.code.clone());}
+    if let Some(device)=&app.login_browser{
+     ui.label(tr("Po zalogowaniu wróć do Venbu. Nie wpisuj żadnego kodu."));
      if ui.button(tr("Otwórz przeglądarkę")).clicked(){ctx.open_url(egui::OpenUrl::new_tab(device.url.clone()));}
     }
-    if ui.button(tr("Anuluj")).clicked(){cancel.store(true,std::sync::atomic::Ordering::Relaxed);app.login_device=None;}
+    if ui.button(tr("Anuluj")).clicked(){cancel.store(true,std::sync::atomic::Ordering::Relaxed);app.login_browser=None;}
    }
   });
  });

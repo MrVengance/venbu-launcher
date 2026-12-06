@@ -423,13 +423,13 @@ pub fn persistence_self_test()->R<()>{
  let d=tempfile::tempdir()?;let parent=d.path().join("installed");fs::create_dir(&parent)?;
  let old=parent.join("venbu-launcher.exe");fs::write(&old,b"MZold-test-installation")?;
  let settings=d.path().join("settings.json");fs::write(&settings,b"unchanged")?;
- #[cfg(windows)]let account={let a=crate::engine::Account{name:"Test".into(),uuid:"a".repeat(32),token:"dummy-test-session".into(),expires:std::time::Instant::now()+Duration::from_secs(120)};crate::account_vault::save(d.path(),"test-client",&[a.clone()])?;a};
+ #[cfg(windows)]let account={let a=crate::engine::Account{name:"Test".into(),uuid:"a".repeat(32),token:"dummy-test-session".into(),expires:std::time::Instant::now()+Duration::from_secs(120),refresh_token:Some("dummy-test-refresh".into())};crate::account_vault::save(d.path(),"test-client",&[a.clone()])?;a};
  let a=anchor_for(&old)?;let updated=commit_anchor(source,&a,concat!("v",env!("CARGO_PKG_VERSION")),Duration::ZERO,self_test_prepared)?;
  if updated.digest!=exe_digest(&exe)?||fs::read(&settings)?!=b"unchanged"{return Err("Persistence self-test failed".into())}
  let saved=previous_release(&updated)?;if fs::read(&saved)?!=b"MZold-test-installation"{return Err("Previous version was not retained".into())}
  fs::write(&saved,b"MZtampered")?;if previous_release(&updated).is_ok(){return Err("Tampered rollback copy was accepted".into())}
  self_test_prepared(&old)?;self_test_prepared(&old)?;
- #[cfg(windows)]{let accounts=crate::account_vault::load(d.path(),"test-client")?;if accounts.len()!=1||accounts[0].uuid!=account.uuid||accounts[0].token!=account.token{return Err("Encrypted session not preserved".into())}}
+ #[cfg(windows)]{let accounts=crate::account_vault::load(d.path(),"test-client")?;if accounts.len()!=1||accounts[0].uuid!=account.uuid||accounts[0].token!=account.token||accounts[0].refresh_token!=account.refresh_token{return Err("Encrypted session not preserved".into())}}
  Ok(())
 }
 #[cfg(test)]mod durable_install_tests{
