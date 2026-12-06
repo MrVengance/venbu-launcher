@@ -24,7 +24,7 @@ for filename,suffix in [("index.html",""),("pl.html","pl.html")]:
     assert p.h1==1 and len(p.schema)==1
     assert any(a.get("rel")=="canonical" and a.get("href")==base+suffix for a in p.links)
     assert {a.get("hreflang") for a in p.links if a.get("rel")=="alternate"}=={"pl","en","x-default"}
-    assert {"development","release-label","release-notes","faq","requirements"}.issubset(p.ids)
+    assert {"development","release-label","release-notes","release-checksum","faq","requirements","contact"}.issubset(p.ids)
     for a in p.links:
         href=a.get("href","")
         if href.startswith("#"): assert href[1:] in p.ids

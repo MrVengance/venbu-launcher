@@ -12,7 +12,13 @@ function publicInstaller(release) {
   if (a.state !== "uploaded" || a.browser_download_url !== url ||
       !/^sha256:[a-f0-9]{64}$/i.test(a.digest || "") ||
       !Number.isSafeInteger(a.size) || a.size <= 0) return null;
-  return {version, url, bytes:a.size, notes:"https://github.com/MrVengance/venbu-launcher/releases/tag/" + release.tag_name};
+  const checksumName = name + ".sha256";
+  const checksums = release.assets.filter(x => x && x.name === checksumName);
+  const checksumUrl = url + ".sha256";
+  const checksum = checksums.length === 1 && checksums[0].state === "uploaded" &&
+    checksums[0].browser_download_url === checksumUrl &&
+    Number.isSafeInteger(checksums[0].size) && checksums[0].size > 0 && checksums[0].size <= 4096 ? checksumUrl : null;
+  return {version, url, bytes:a.size, checksum, notes:"https://github.com/MrVengance/venbu-launcher/releases/tag/" + release.tag_name};
 }
 if (typeof module !== "undefined" && module.exports) module.exports = {publicInstaller};
 if (typeof document !== "undefined") (async () => {
@@ -29,5 +35,7 @@ if (typeof document !== "undefined") (async () => {
     document.querySelectorAll(".download").forEach(a => a.href = installer.url);
     const notes = document.getElementById("release-notes");
     if (notes) notes.href = installer.notes;
+    const checksum = document.getElementById("release-checksum");
+    if (checksum && installer.checksum) { checksum.href = installer.checksum; checksum.hidden = false; }
   } catch { /* Static links remain functional. */ }
 })();

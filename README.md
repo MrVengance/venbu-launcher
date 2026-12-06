@@ -3,7 +3,7 @@
 <img src="branding/venbu-icon.png" width="96" alt="Venbu gold V logo">
 Independent, free Windows x64 launcher for Minecraft: Java Edition with a Rust/egui frontend and optional Fabric optimization Core.
 
-**Development candidate 2.9.25 — not a certified or published stable release.** Not an official Minecraft product, not approved by or associated with Mojang or Microsoft. A legitimate Minecraft Java entitlement and the official Microsoft account authentication flow are required. No game binaries or account bypasses are distributed.
+**Development branch 3.0 — not a published stable release.** The current stable release is available through GitHub Releases. This branch contains the new Modrinth catalog, repair preview, and local performance dashboard. Not an official Minecraft product, not approved by or associated with Mojang or Microsoft. A legitimate Minecraft Java entitlement and the official Microsoft account authentication flow are required. No game binaries or account bypasses are distributed.
 
 - [Official project website](https://mrvengance.github.io/venbu-launcher/)
 - [Public releases](https://github.com/MrVengance/venbu-launcher/releases)
@@ -13,6 +13,8 @@ Independent, free Windows x64 launcher for Minecraft: Java Edition with a Rust/e
 - [Security reporting](SECURITY.md)
 - [Release checklist](docs/RELEASE-CHECKLIST.md)
 - [CI builds](https://github.com/MrVengance/venbu-launcher/actions)
+- [3.0 tester guide](docs/TESTER-GUIDE-3.0.md)
+- [3.0 acceptance gates](docs/FINAL-ACCEPTANCE-3.0.md)
 
 Core currently has compile-tested targets 1.20.6, 1.21, 1.21.1, 1.21.2, 1.21.3, 1.21.4. Other game versions may launch without Core, but have not been comprehensively tested. No measured FPS advantage is claimed.
 
