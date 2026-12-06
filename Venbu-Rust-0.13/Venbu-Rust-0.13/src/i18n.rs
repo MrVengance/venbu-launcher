@@ -10,6 +10,13 @@ impl Language{
 thread_local!{static CURRENT:std::cell::Cell<Language>=const{std::cell::Cell::new(Language::En)};}
 pub fn set(lang:Language){CURRENT.with(|v|v.set(lang));}
 pub fn tr(key:&str)->&str{let lang=CURRENT.with(|v|v.get());if lang==Language::Pl{return key}let row=match key{
+ "Pomiary wydajności"=>["Performance measurements","Leistungsmessungen","Mesures de performance","Mediciones de rendimiento","Misurazioni delle prestazioni","Medições de desempenho","Performans ölçümleri"],
+ "Analizuj sesję"=>["Analyze session","Sitzung analysieren","Analyser la session","Analizar sesión","Analizza sessione","Analisar sessão","Oturumu analiz et"],
+ "Eksport CSV"=>["Export CSV","CSV exportieren","Exporter CSV","Exportar CSV","Esporta CSV","Exportar CSV","CSV dışa aktar"],
+ "Szacowany plan pamięci przy starcie"=>["Estimated launch memory plan","Geschätzter Speicherplan beim Start","Plan mémoire estimé au démarrage","Plan de memoria estimado al iniciar","Piano memoria stimato all'avvio","Plano de memória estimado no arranque","Tahmini başlatma bellek planı"],
+ "Pomiary pochodzą z ostatniej sesji gry, nie z symulacji."=>["Measurements come from the last game session, not a simulation.","Messwerte stammen aus der letzten Spielsitzung, nicht aus einer Simulation.","Mesures issues de la dernière session, pas d'une simulation.","Mediciones de la última sesión, no de una simulación.","Misurazioni dell'ultima sessione, non simulate.","Medições da última sessão, não de uma simulação.","Ölçümler son oyun oturumundan gelir, simülasyon değildir."],
+ "Brak pomiarów. Uruchom grę i zagraj przed analizą."=>["No measurements. Play the game before analyzing.","Keine Messwerte. Spiele vor der Analyse.","Aucune mesure. Jouez avant l'analyse.","Sin mediciones. Juega antes de analizar.","Nessuna misurazione. Gioca prima dell'analisi.","Sem medições. Jogue antes da análise.","Ölçüm yok. Analizden önce oyunu oyna."],
+ "Próbki okien"=>["Window samples","Fensterstichproben","Échantillons par fenêtre","Muestras de intervalos","Campioni per intervallo","Amostras de intervalos","Pencere örnekleri"],
  "Analizuj przed naprawą"=>["Preview repair","Reparatur prüfen","Aperçu de la réparation","Previsualizar reparación","Anteprima riparazione","Pré-visualizar reparação","Onarımı önizle"],
  "Zatwierdź naprawę"=>["Apply repair","Reparatur anwenden","Appliquer la réparation","Aplicar reparación","Applica riparazione","Aplicar reparação","Onarımı uygula"],
  "Plan naprawy"=>["Repair plan","Reparaturplan","Plan de réparation","Plan de reparación","Piano di riparazione","Plano de reparação","Onarım planı"],

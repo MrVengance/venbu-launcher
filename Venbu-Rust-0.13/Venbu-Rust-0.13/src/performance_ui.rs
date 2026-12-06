@@ -1,0 +1,58 @@
+//! Local, on-demand metrics view. Never synthesize measurements or alter JVM settings.
+use super::{App,egui,tr,benchmark,performance,ui_shell};
+use std::{path::PathBuf,sync::mpsc,time::Duration};
+#[derive(Clone,Debug,PartialEq,Eq)]
+struct Context{dir:PathBuf,mc:String,key:String,manual:Option<u32>}
+struct Snapshot{available:u32,total:u32,mods:usize,plan:performance::Plan,report:Result<benchmark::Report,String>}
+#[derive(Default)]
+pub struct State{pending:Option<(Context,mpsc::Receiver<Snapshot>)>,snapshot:Option<(Context,Snapshot)>}
+fn capture(c:&Context)->Snapshot{
+ let(total,available)=performance::memory();let mods=performance::mod_count(&c.dir);
+ Snapshot{available,total,mods,plan:performance::plan(total,available,mods,c.manual,false),report:benchmark::report(&c.dir)}
+}
+fn plot(ui:&mut egui::Ui,label:&str,data:&[(f64,f64)],index:usize){
+ let height=130.;let width=ui.available_width().max(1.);
+ let(rect,_)=ui.allocate_exact_size(egui::vec2(width,height),egui::Sense::hover());let p=ui.painter_at(rect);
+ p.rect_filled(rect,6.,ui.visuals().extreme_bg_color);
+ let r=egui::Rect::from_min_max(rect.left_top()+egui::vec2(54.,27.),rect.right_bottom()-egui::vec2(12.,23.));
+ let value=|v:&(f64,f64)|if index==0{v.0}else{v.1};
+ let max=data.iter().map(value).filter(|x|x.is_finite()&&*x>=0.).fold(0.,f64::max).max(1.);
+ p.text(rect.left_top()+egui::vec2(12.,8.),egui::Align2::LEFT_TOP,label,egui::FontId::proportional(13.),egui::Color32::WHITE);
+ for n in 0..=2{let y=r.bottom()-r.height()*n as f32/2.;p.line_segment([egui::pos2(r.left(),y),egui::pos2(r.right(),y)],egui::Stroke::new(1.,ui.visuals().widgets.inactive.bg_stroke.color));p.text(egui::pos2(r.left()-6.,y),egui::Align2::RIGHT_CENTER,format!("{:.1}",max*n as f64/2.),egui::FontId::proportional(11.),ui_shell::MUTED);}
+ let point=|i:usize,v:f64|egui::pos2(r.left()+r.width()*i as f32/(data.len().saturating_sub(1).max(1) as f32),r.bottom()-r.height()*(v/max).clamp(0.,1.) as f32);
+ let stroke=egui::Stroke::new(1.6,if index==0{super::theme::accent(ui.ctx())}else{ui_shell::GREEN});
+ if data.len()==1{p.circle_filled(point(0,value(&data[0])),3.,stroke.color);}else{
+  let points=data.iter().enumerate().map(|(i,v)|point(i,value(v))).collect::<Vec<_>>();if points.len()>=2{p.with_clip_rect(r).add(egui::Shape::line(points,stroke));}
+ }
+ p.text(egui::pos2(r.left(),rect.bottom()-6.),egui::Align2::LEFT_BOTTOM,"1",egui::FontId::proportional(11.),ui_shell::MUTED);
+ p.text(egui::pos2(r.right(),rect.bottom()-6.),egui::Align2::RIGHT_BOTTOM,format!("{}",data.len()),egui::FontId::proportional(11.),ui_shell::MUTED);
+}
+pub fn show(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context){
+ let current=Context{dir:app.cfg.active(),mc:app.cfg.mc.clone(),key:app.cfg.key(),manual:if app.cfg.smart_ram{None}else{Some(app.cfg.ram)}};
+ let idle=app.import_idle()&&app.mod_scan.is_none();
+ let state=&mut app.performance_view;
+ if state.snapshot.as_ref().is_some_and(|(c,_)|c!=&current){state.snapshot=None;}
+ let finished=state.pending.as_ref().and_then(|(c,rx)|match rx.try_recv(){Ok(r)=>Some((c.clone(),Some(r))),Err(mpsc::TryRecvError::Disconnected)=>Some((c.clone(),None)),Err(mpsc::TryRecvError::Empty)=>None});
+ if let Some((c,result))=finished{state.pending=None;if c==current{state.snapshot=result.map(|s|(c,s));}}
+ let mut export=false;
+ ui_shell::panel(ui,|ui|{
+  ui.horizontal_wrapped(|ui|{
+   ui.label(egui::RichText::new(tr("Pomiary wydajności")).strong().size(19.));
+   if ui.add_enabled(state.pending.is_none(),egui::Button::new(tr("Analizuj sesję"))).clicked(){let(tx,rx)=mpsc::channel();state.pending=Some((current.clone(),rx));let c=current.clone();let ctx=ctx.clone();state.snapshot=None;std::thread::spawn(move||{let _=tx.send(capture(&c));ctx.request_repaint();});}
+   export=ui.add_enabled(idle&&state.snapshot.as_ref().is_some_and(|(_,s)|s.report.is_ok()),egui::Button::new(tr("Eksport CSV"))).clicked();
+  });
+  ui.label(egui::RichText::new(tr("Pomiary pochodzą z ostatniej sesji gry, nie z symulacji.")).color(ui_shell::MUTED));
+  if state.pending.is_some(){ui.spinner();ctx.request_repaint_after(Duration::from_millis(150));}
+  if let Some((_,s))=&state.snapshot{
+   ui.label(egui::RichText::new(tr("Szacowany plan pamięci przy starcie")).strong());
+   ui.label(format!("RAM: {} / {} GiB available · {} JAR · Xms {} GiB · Xmx {} GiB",s.available,s.total,s.mods,s.plan.initial,s.plan.ram));
+   match &s.report{Ok(r)=>{
+    ui.add_space(8.);
+    ui.columns(2,|columns|{plot(&mut columns[0],"FPS",&r.current,0);plot(&mut columns[1],"p95 (ms)",&r.current,1);});
+    ui.label(egui::RichText::new(tr("Próbki okien")).size(11.).color(ui_shell::MUTED));
+    ui.add_space(4.);ui.label(&r.summary);
+   },Err(e)=>{ui.label(tr("Brak pomiarów. Uruchom grę i zagraj przed analizą."));ui.small(e);}}
+  }
+ });
+ if export{let dir=current.dir;app.operation(ctx,"CSV…",move||benchmark::analyze(&dir,&super::base().join("benchmarks")).map_err(|e|e.to_string()));}
+}

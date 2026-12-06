@@ -13,6 +13,7 @@ fn sample(line:&str)->Option<Sample>{
  Some(Sample{fps:v[0]?,p95:v[1]?,low:v[2]?,low01:v[3]?,heap:v[4]?,gc:v[5]?,target:v[6]?,level:v[7]?,modules:v[8].filter(|n|n.fract()==0.).map(|n|n as u8),stutters:v[9].filter(|n|n.fract()==0.).map(|n|n as u64),max_frame:v[10],render_wall:v[11],frames:v[12].filter(|n|*n>0.&&n.fract()==0.),nanos:v[13].filter(|n|*n>0.),client_cpu:v[14],gpu_ms:v[15],bottleneck:v[16].filter(|n|n.fract()==0.).map(|n|n as u8),vram_total:v[17],vram_free:v[18],occlusion_owners:v[19].filter(|n|n.fract()==0.).map(|n|n as u8)})
 }
 fn load(path:&Path)->R<Vec<Sample>>{
+ if !crate::mod_library::plain(path).is_ok_and(|m|m.is_file()){return Err("Brak dostępnego zwykłego pliku pomiarów Core.".into())}
  let mut f=fs::File::open(path)?;let len=f.metadata()?.len();f.seek(SeekFrom::Start(len.saturating_sub(MAX_LOG)))?;
  let mut b=Vec::new();f.take(MAX_LOG).read_to_end(&mut b)?;
  let text=String::from_utf8_lossy(&b);let mut data=text.lines().rev().filter_map(sample).take(MAX_SAMPLES).collect::<Vec<_>>();data.reverse();
@@ -26,6 +27,7 @@ fn session_fps(data:&[Sample])->f64{
 }
 fn context(path:&Path)->Option<String>{
  use std::io::BufRead;
+ if !crate::mod_library::plain(path).is_ok_and(|m|m.is_file()){return None}
  let f=fs::File::open(path).ok()?;let mut s=String::new();std::io::BufReader::new(f.take(256)).read_line(&mut s).ok()?;
  let key=s.trim_end().strip_prefix("VENBU_CONTEXT ")?;
  (key.len()==40&&key.bytes().all(|b|b.is_ascii_hexdigit())).then(||key.to_owned())
@@ -65,12 +67,15 @@ pub fn analyze(dir:&Path,report_root:&Path)->R<String>{
 #[cfg(test)]mod weighted_tests{use super::*;#[test]fn actual_duration_weight(){let line="VENBU_METRICS fps=100 p95_ms=10 low1_fps=100 low01_fps=100 heap_mib=100 gc_ms=0 target=100 level=0";let a=sample(&format!("{line} frames=300 window_ns=3000000000")).unwrap();let b=sample(&format!("{} frames=200 window_ns=1000000000",line.replace("fps=100","fps=200"))).unwrap();assert_eq!(session_fps(&[a,b]),125.);}}
 
 pub fn gc_recommendation(path:&Path,key:&str,major:u64,ram:u32,enabled:bool)->bool{
- if !enabled{return false}
+ if !enabled||!crate::mod_library::plain(path).is_ok_and(|m|m.is_file()){return false}
  use std::io::BufRead;
  let Ok(mut f)=fs::File::open(path)else{return false};let mut first=String::new();
  if std::io::BufReader::new((&mut f).take(256)).read_line(&mut first).is_err()||first.trim_end()!=format!("VENBU_CONTEXT {key}"){return false}
  let mut second=String::new();let Ok(file)=fs::File::open(path)else{return false};let mut reader=std::io::BufReader::new(file.take(512));let mut ignored=String::new();if reader.read_line(&mut ignored).is_err()||reader.read_line(&mut second).is_err(){return false}
  let Ok(data)=load(path)else{return false};
+ // The adaptive collector must not learn from a mixture of legacy and timed
+ // windows; a partial denominator would exaggerate garbage-collection pressure.
+ if !data.iter().all(|s|s.frames.is_some()&&s.nanos.is_some_and(|ns|ns>=1_000_000.&&s.gc*1e6<=ns)){return false}
  let frames=data.iter().filter_map(|s|s.frames).sum::<f64>() as u64;
  let elapsed=(data.iter().filter_map(|s|s.nanos).sum::<f64>()/1e6) as u64;
  let gc=data.iter().map(|s|s.gc).sum::<f64>() as u64;
@@ -85,3 +90,5 @@ pub fn gc_recommendation(path:&Path,key:&str,major:u64,ram:u32,enabled:bool)->bo
 #[cfg(test)]mod occlusion_tests{use super::*;#[test]fn optional_owner_mask(){let l="VENBU_METRICS fps=100 p95_ms=10 low1_fps=100 low01_fps=100 heap_mib=100 gc_ms=0 target=100 level=0";assert_eq!(sample(l).unwrap().occlusion_owners,None);assert_eq!(sample(&format!("{l} occlusion_owners=31")).unwrap().occlusion_owners,Some(31));assert!(sample(&format!("{l} occlusion_owners=32")).is_none());}}
 
 #[cfg(test)]mod context_tests{use super::*;#[test]fn bounded_context(){let d=tempfile::tempdir().unwrap();let p=d.path().join("log");fs::write(&p,"VENBU_CONTEXT 0123456789012345678901234567890123456789\n").unwrap();assert!(context(&p).is_some());fs::write(&p,"VENBU_SAFE_RETRY early_exit=1\n").unwrap();assert!(context(&p).is_none());}}
+
+#[cfg(test)]mod collector_window_tests{use super::*;#[test]fn partial_or_inconsistent_windows_do_not_trigger_gc_learning(){let d=tempfile::tempdir().unwrap();let p=d.path().join("log");let key="test";let line="VENBU_METRICS fps=100 p95_ms=20 low1_fps=50 low01_fps=30 heap_mib=3000 gc_ms=3000 target=100 level=0";fs::write(&p,format!("VENBU_CONTEXT {key}\nVENBU_GC ZGC\n{line} frames=4000 window_ns=40000000000\n{line}\n")).unwrap();assert!(!gc_recommendation(&p,key,21,8,true));fs::write(&p,format!("VENBU_CONTEXT {key}\nVENBU_GC ZGC\n{line} frames=4000 window_ns=1000000\n")).unwrap();assert!(!gc_recommendation(&p,key,21,8,true));}}
