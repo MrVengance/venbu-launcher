@@ -614,6 +614,7 @@ fn mods_with_rows(dir:&Path,mc:&str,loader:&str,rows:Option<&[crate::mod_library
 }
 pub fn install_project(dir:&Path,mc:&str,loader:&str,project:&str)->R<String>{
  if project.is_empty()||project.len()>80||!project.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_'){return Err("Invalid Modrinth project".into())}
+ crate::guardian::ensure_game_stopped(dir)?;
  install_projects(dir,mc,loader,&[project],false)
 }
 fn install_projects(dir:&Path,mc:&str,loader:&str,projects:&[&str],managed_pack:bool)->R<String>{
@@ -655,10 +656,12 @@ fn install_projects(dir:&Path,mc:&str,loader:&str,projects:&[&str],managed_pack:
       let original=s(&f["filename"])?;safe_mod_filename(original)?;let owned_name=if managed_pack{format!("venbu-fps-{original}")}else{original.to_owned()};let name=owned_name.as_str();let hash=s(&f["hashes"]["sha1"])?;safe_mod_filename(name)?;
       if !lib::active_name(name)||!new_names.insert(name.to_ascii_lowercase()){return Err("Konflikt nazwy moda".into())}
       if hash.len()!=40||!hash.bytes().all(|b|b.is_ascii_hexdigit()){return Err("Nieprawidłowa suma moda".into())}
-      let url=reqwest::Url::parse(s(&f["url"])?)?;if url.scheme()!="https"||url.host_str()!=Some("cdn.modrinth.com"){return Err("Nieprawidłowy adres pliku Modrinth".into())}
+      let url=reqwest::Url::parse(s(&f["url"])?)?;if !valid_icon_url(url.as_str()){return Err("Nieprawidłowy adres pliku Modrinth".into())}
       let target=stage.join(name);download(&c,url.as_str(),&target,hash)?;
-      let m=lib::describe(&target)?;
-      if m.error.is_some()||!lib::supports(&m,loader)||m.ids.iter().any(|id|new_ids.contains(id)){return Err("Konflikt identyfikatora lub niezgodny modloader".into())}
+      let raw=lib::describe(&target)?;
+      if raw.ids.contains("venbu_core"){return Err("External Venbu Core packages are not permitted".into())}
+      let m=lib::for_loader(&raw,loader);
+      if m.error.is_some()||!lib::supports(&m,loader)||!lib::preflight_rows(std::slice::from_ref(&raw),mc,loader).is_empty()||m.ids.iter().any(|id|new_ids.contains(id)){return Err("Konflikt identyfikatora lub niezgodny modloader".into())}
       // Respect mods intentionally disabled by the user, including a different version.
       if rows.iter().filter(|r|!r.enabled&&(!managed_pack||!lib::managed_fps(r))).any(|r|!r.ids.is_disjoint(&m.ids)||lib::disabled_base(&r.name).is_some_and(|n|n.eq_ignore_ascii_case(name))){return Err("Mod jest celowo wyłączony".into())}
       new_ids.extend(m.ids);pending.push(target);

@@ -227,8 +227,8 @@ impl App{
   app.dashboard.selected_launcher=Some(discovery::Launcher::Ogulniega);
   app.mod_context=Some(instance.clone());app.mod_cache=Some((instance,Instant::now(),std::sync::Arc::new(vec![])));
   for(width,height)in [(1480.,900.),(1580.,960.),(1920.,1080.),(2560.,1440.)]{
-   for(tab,sub,merge)in [(0,0,false),(0,1,false),(0,2,false),(0,3,false),(0,3,true),(1,0,false),(2,0,false),(2,1,false),(2,2,false),(2,3,false),(3,0,false),(4,0,false)]{
-    app.tab=tab;app.dashboard.page=sub;app.settings_page=sub;app.dashboard.excluded_sources.clear();if merge{app.dashboard.excluded_sources.insert(1);}
+   for(tab,sub,merge)in [(0,0,false),(0,1,false),(0,2,false),(0,3,false),(0,3,true),(1,0,false),(1,1,false),(2,0,false),(2,1,false),(2,2,false),(2,3,false),(3,0,false),(4,0,false)]{
+    app.tab=tab;app.dashboard.page=sub;app.settings_page=sub;app.mod_section=if tab==1{sub}else{0};app.dashboard.excluded_sources.clear();if merge{app.dashboard.excluded_sources.insert(1);}
     let input=egui::RawInput{screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(width,height))),..Default::default()};
     let output=ctx.run(input,|ctx|{
      super::super::i18n::set(app.cfg.language);

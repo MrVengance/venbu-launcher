@@ -10,6 +10,20 @@ impl Language{
 thread_local!{static CURRENT:std::cell::Cell<Language>=const{std::cell::Cell::new(Language::En)};}
 pub fn set(lang:Language){CURRENT.with(|v|v.set(lang));}
 pub fn tr(key:&str)->&str{let lang=CURRENT.with(|v|v.get());if lang==Language::Pl{return key}let row=match key{
+ "Katalog Modrinth"=>["Modrinth catalog","Modrinth-Katalog","Catalogue Modrinth","Catálogo Modrinth","Catalogo Modrinth","Catálogo Modrinth","Modrinth kataloğu"],
+ "Szukaj w Modrinth…"=>["Search Modrinth…","Modrinth durchsuchen…","Rechercher sur Modrinth…","Buscar en Modrinth…","Cerca su Modrinth…","Pesquisar no Modrinth…","Modrinth'te ara…"],
+ "Wyszukaj"=>["Search","Suchen","Rechercher","Buscar","Cerca","Pesquisar","Ara"],
+ "Popularne mody"=>["Popular mods","Beliebte Mods","Mods populaires","Mods populares","Mod popolari","Mods populares","Popüler modlar"],
+ "Wybierz modloader przed wyszukiwaniem."=>["Select a mod loader before searching.","Wähle zuerst einen Modloader.","Sélectionnez un chargeur de mods.","Selecciona un cargador de mods.","Seleziona un modloader.","Selecione um carregador de mods.","Önce mod yükleyiciyi seçin."],
+ "Wyniki zgodne z wybraną wersją i modloaderem."=>["Results match the selected game version and loader.","Ergebnisse für die gewählte Spielversion und den Modloader.","Résultats pour la version et le chargeur sélectionnés.","Resultados para la versión y el cargador seleccionados.","Risultati per versione e loader selezionati.","Resultados para a versão e o carregador selecionados.","Seçilen sürüm ve yükleyiciye uygun sonuçlar."],
+ "Wyszukiwanie…"=>["Searching…","Suche…","Recherche…","Buscando…","Ricerca…","Pesquisando…","Aranıyor…"],
+ "Instaluj"=>["Install","Installieren","Installer","Instalar","Installa","Instalar","Yükle"],
+ "Pobrania"=>["Downloads","Downloads","Téléchargements","Descargas","Download","Downloads","İndirmeler"],
+ "Zmień zapytanie lub wyszukaj popularne mody."=>["Change the query or browse popular mods.","Ändere die Suche oder zeige beliebte Mods.","Modifiez la recherche ou parcourez les mods populaires.","Cambia la búsqueda o explora mods populares.","Modifica la ricerca o sfoglia i mod popolari.","Altere a pesquisa ou veja mods populares.","Aramayı değiştirin veya popüler modlara göz atın."],
+ "Brak zgodnych wyników."=>["No compatible results.","Keine kompatiblen Ergebnisse.","Aucun résultat compatible.","Sin resultados compatibles.","Nessun risultato compatibile.","Sem resultados compatíveis.","Uyumlu sonuç yok."],
+ "Instalacja moda i zależności…"=>["Installing mod and dependencies…","Mod und Abhängigkeiten installieren…","Installation du mod et des dépendances…","Instalando mod y dependencias…","Installazione di mod e dipendenze…","Instalando mod e dependências…","Mod ve bağımlılıklar yükleniyor…"],
+ "Poprzednia"=>["Previous","Zurück","Précédent","Anterior","Precedente","Anterior","Önceki"],
+ "Następna"=>["Next","Weiter","Suivant","Siguiente","Successivo","Seguinte","Sonraki"],
  "Statystyki wybranej instancji"=>["Selected instance statistics","Statistik der gewählten Instanz","Statistiques de l’instance choisie","Estadísticas de la instancia elegida","Statistiche dell’istanza selezionata","Estatísticas da instância selecionada","Seçili örnek istatistikleri"],
  "Instancja główna"=>["Primary instance","Hauptinstanz","Instance principale","Instancia principal","Istanza principale","Instância principal","Birincil örnek"],
  "Wybierz źródła"=>["Choose sources","Quellen auswählen","Choisir les sources","Elegir fuentes","Scegli fonti","Escolher fontes","Kaynakları seç"],

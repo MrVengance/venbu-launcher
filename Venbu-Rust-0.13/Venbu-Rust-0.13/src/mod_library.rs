@@ -92,7 +92,7 @@ pub fn describe(path:&Path)->R<ModFile>{
 }
 // Resolve only the selected loader's metadata. A malformed descriptor for another
 // loader must not reject a valid Fabric JAR, but a malformed selected descriptor must.
-fn for_loader(m:&ModFile,loader:&str)->ModFile{
+pub(crate) fn for_loader(m:&ModFile,loader:&str)->ModFile{
  let mut row=m.clone();
  let key=if loader=="quilt"&&!m.by_loader.contains_key("quilt")&&!m.loader_errors.contains_key("quilt"){"fabric"}else{loader};
  if let Some(meta)=m.by_loader.get(key){row.ids=meta.ids.clone();row.mc_rules=meta.mc_rules.clone();row.required=meta.required.clone();row.error=None;}
