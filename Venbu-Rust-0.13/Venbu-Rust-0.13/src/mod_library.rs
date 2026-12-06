@@ -521,25 +521,55 @@ pub fn dependency_report(dir:&Path,mc:&str,loader:&str)->R<String>{
 
 // Repair only objectively incompatible ordinary mods and known foreign integrations.
 // No automatic guess for duplicate IDs, missing dependencies or unknown metadata.
-pub fn smart_repair(dir:&Path,mc:&str,loader:&str)->R<String>{
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub struct RepairTarget{pub path:PathBuf,pub name:String,pub reason:&'static str,digest:[u8;32]}
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub struct RepairPlan{pub dir:PathBuf,pub mc:String,pub loader:String,pub targets:Vec<RepairTarget>}
+fn repair_digest(path:&Path)->R<[u8;32]>{
+ use sha2::{Digest,Sha256};
+ let meta=plain(path)?;if !meta.is_file()||meta.len()>256*1024*1024{return Err("Invalid or oversized repair target".into())}
+ let mut file=fs::File::open(path)?;let mut hasher=Sha256::new();let mut buf=[0u8;65536];let mut remaining=meta.len();
+ while remaining>0{let n=file.read(&mut buf[..remaining.min(65536) as usize])?;if n==0{return Err("Repair target changed while reading".into())}hasher.update(&buf[..n]);remaining-=n as u64;}
+ if file.read(&mut buf[..1])?!=0||file_stamp(&meta)!=file_stamp(&plain(path)?){return Err("Repair target changed while reading".into())}
+ Ok(hasher.finalize().into())
+}
+pub fn repair_plan(dir:&Path,mc:&str,loader:&str)->R<RepairPlan>{
+ let rows=scan(dir)?;let mut targets=Vec::new();
+ for raw in rows.iter().filter(|m|m.enabled&&!managed_component(m)){
+  if raw.name.to_ascii_lowercase().starts_with("venbu-core-"){continue}
+  let m=for_loader(raw,loader);
+  let reason=if foreign_launcher(raw){Some("integracja innego launchera")}else if m.error.is_some(){None}else if loader!="vanilla"&&!m.loaders.is_empty()&&!supports(&m,loader){Some("niezgodny modloader")}else if !m.mc_rules.is_empty()&&m.mc_rules.iter().all(|r|hard_version_rule(r,loader))&&version_compatibility(&m,mc)==Some(false){Some("niezgodna wersja Minecraft")}else{None};
+  if let Some(reason)=reason{targets.push(RepairTarget{path:raw.path.clone(),name:raw.name.clone(),reason,digest:repair_digest(&raw.path)?});}
+ }
+ Ok(RepairPlan{dir:dir.to_owned(),mc:mc.to_owned(),loader:loader.to_owned(),targets})
+}
+pub fn apply_repair(plan:&RepairPlan)->R<String>{
+ let dir=&plan.dir;
  crate::guardian::ensure_game_stopped(dir)?;
  if !crate::mod_sets::owned_instance(dir,&crate::base()){return Err("Automatyczna naprawa jest dostępna tylko dla instancji należących do Venbu. Użyj szczegółów diagnostyki dla zewnętrznego folderu.".into())}
- let rows=scan(dir)?.into_iter().map(|m|for_loader(&m,loader)).collect::<Vec<_>>();let mut targets=Vec::new();let mut report=Vec::new();
- for m in rows.iter().filter(|m|m.enabled&&!managed_component(m)){
-  let reason=if foreign_launcher(m){Some("integracja innego launchera")}else if loader!="vanilla"&&!m.loaders.is_empty()&&!supports(m,loader){Some("niezgodny modloader")}else if !m.mc_rules.is_empty()&&m.mc_rules.iter().all(|r|exact_version(r.trim().trim_start_matches('=')))&&version_compatibility(m,mc)==Some(false){Some("niezgodna wersja Minecraft")}else{None};
-  if let Some(reason)=reason{targets.push((m.path.clone(),m.name.clone(),reason));}
- }
- // Preserve a backup before the first reversible rename.
- if !targets.is_empty(){let p=crate::instances::backup(dir,&crate::base().join("backups"))?;report.push(format!("Kopia przed naprawą: {}",p.display()));}
+ if &repair_plan(dir,&plan.mc,&plan.loader)?!=plan{return Err("Plan naprawy jest nieaktualny. Wykonaj ponowną analizę.".into())}
+ let mut report=Vec::new();
+ if !plan.targets.is_empty(){let p=crate::instances::backup(dir,&crate::base().join("backups"))?;report.push(format!("Kopia przed naprawą: {}",p.display()));}
+ crate::guardian::ensure_game_stopped(dir)?;
+ if &repair_plan(dir,&plan.mc,&plan.loader)?!=plan{return Err("Folder modów zmienił się po utworzeniu kopii. Wykonaj ponowną analizę.".into())}
  let mut changed=Vec::new();
- for (p,name,reason) in targets{match crate::instances::toggle_mod(dir,&p){
-  Ok(path)=>{changed.push(path);report.push(format!("Wyłączono {name}: {reason}"));},
-  Err(e)=>{let mut failures=0;for path in changed.iter().rev(){if crate::instances::toggle_mod(dir,path).is_err(){failures+=1;}}
-   return Err(format!("Smart Repair stopped: {e}; rollback failures: {failures}. {}",report.first().map(String::as_str).unwrap_or("")).into());}
- }}
+ for target in &plan.targets{
+  let result=(||->R<PathBuf>{if repair_digest(&target.path)?!=target.digest{return Err("Plik zmienił się po zatwierdzeniu planu".into())}Ok(crate::instances::toggle_mod(dir,&target.path)?)})();
+  match result{
+   Ok(path)=>{changed.push(path);report.push(format!("Wyłączono {}: {}",target.name,target.reason));},
+   Err(e)=>{let mut failures=0;for path in changed.iter().rev(){if crate::instances::toggle_mod(dir,path).is_err(){failures+=1;}}
+    return Err(format!("Smart Repair stopped: {e}; rollback failures: {failures}. {}",report.first().map(String::as_str).unwrap_or("")).into());}
+  }
+ }
  if report.is_empty(){report.push("Nie wykryto jednoznacznych konfliktów możliwych do automatycznej naprawy.".into());}
- report.push(dependency_report(dir,mc,loader)?);
+ report.push(dependency_report(dir,&plan.mc,&plan.loader).unwrap_or_else(|e|format!("Ponowna diagnostyka: {e}")));
  Ok(report.join("\n"))
+}
+pub fn smart_repair(dir:&Path,mc:&str,loader:&str)->R<String>{apply_repair(&repair_plan(dir,mc,loader)?)}
+
+#[cfg(test)]mod repair_plan_tests{use super::*;
+ fn jar(path:&Path,id:&str,mc:&str){let mut z=zip::ZipWriter::new(fs::File::create(path).unwrap());z.start_file("fabric.mod.json",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(&serde_json::to_vec(&serde_json::json!({"id":id,"depends":{"minecraft":mc}})).unwrap()).unwrap();z.finish().unwrap();}
+ #[test]fn preview_is_read_only_and_excludes_managed_unknown_and_compatible(){let d=tempfile::tempdir().unwrap();let mods=d.path().join("mods");fs::create_dir(&mods).unwrap();for (n,id,mc) in [("wrong.jar","wrong",">=1.21.1 <1.21.4"),("good.jar","good","1.21.4"),("sodium.jar","sodium","1.21.3"),("foreign.jar","ogulniega-mod","1.21.4"),("unknown.jar","unknown","unknown")]{jar(&mods.join(n),id,mc);}fs::write(mods.join("broken.jar"),b"broken").unwrap();let before=fs::read(mods.join("wrong.jar")).unwrap();let p=repair_plan(d.path(),"1.21.4","fabric").unwrap();assert_eq!(p.targets.iter().map(|t|t.name.as_str()).collect::<Vec<_>>(),vec!["foreign.jar","wrong.jar"]);assert_eq!(fs::read(mods.join("wrong.jar")).unwrap(),before);assert!(!mods.join("wrong.jar.disabled").exists());jar(&mods.join("wrong.jar"),"changed","1.21.3");assert_ne!(p,repair_plan(d.path(),"1.21.4","fabric").unwrap());}
 }
 
 #[cfg(test)]mod resolver_loader_tests{use super::*;#[test]fn foreign_loader_is_not_implicitly_provided(){let d=tempfile::tempdir().unwrap();let mods=d.path().join("mods");fs::create_dir(&mods).unwrap();let mut z=zip::ZipWriter::new(fs::File::create(mods.join("test.jar")).unwrap());z.start_file("fabric.mod.json",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(br#"{"id":"test","version":"1","depends":{"forge":"*","fabricloader":"*"}}"#).unwrap();z.finish().unwrap();let report=dependency_report(d.path(),"1.21.4","fabric").unwrap();assert!(report.contains("zależność: forge"));assert!(!report.contains("zależność: fabricloader"));}}

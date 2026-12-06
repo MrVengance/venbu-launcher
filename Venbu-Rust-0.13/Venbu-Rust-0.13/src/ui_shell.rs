@@ -189,7 +189,7 @@ pub fn status(app:&mut App,ctx:&egui::Context){
     ui.horizontal_wrapped(|ui|{
      if ui.add_enabled(app.import_idle(),egui::Button::new(super::tr("Analizuj problem · Smart Repair"))).clicked(){app.diagnose_failed_launch(dir.clone(),ctx);}
      if ui.button(super::tr("Otwórz folder mods")).clicked(){let _=open_folder(&dir.join("mods"));}
-     if ui.button(super::tr("Przejdź do modów")).clicked(){app.mod_search.clear();app.mod_page=0;app.mod_view=None;app.tab=1;go_to_mods=true;}
+     if ui.button(super::tr("Przejdź do modów")).clicked(){app.mod_search.clear();app.mod_page=0;app.mod_view=None;app.mod_section=0;app.mod_filter=0;app.tab=1;go_to_mods=true;}
     });
    }
    if ui.button(tr("Kopiuj tekst")).clicked(){ctx.copy_text(app.status.clone());}
