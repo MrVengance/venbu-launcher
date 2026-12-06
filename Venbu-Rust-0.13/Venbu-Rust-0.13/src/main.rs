@@ -217,7 +217,7 @@ impl App {
   if !self.import_idle(){return}
   let mc=self.cfg.mc.clone();let loader=if self.cfg.neo{"neoforge"}else if self.cfg.forge{"forge"}else if self.cfg.quilt{"quilt"}else if self.cfg.fabric{"fabric"}else{"vanilla"};
   if !Config::same_folder(&self.cfg.active(),&dir){self.status="Instancja została zmieniona. Ponownie wybierz instancję, której dotyczył błąd.".into();return}
-  let previous=self.status.clone();
+  let previous=original_launch_error(&self.status);
   let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status="Smart Repair: analiza instancji…".into();self.status_page=0;self.status_open=true;let ctx=ctx.clone();
   std::thread::spawn(move||{
    let mods=mod_library::dependency_report(&dir,&mc,loader).unwrap_or_else(|e|format!("Nie udało się odczytać modów: {e}"));
@@ -488,6 +488,12 @@ ui.add_space(8.);ui.separator();ui.heading(tr("Wydajność"));centered_control(u
  }
  fn reset_mods(&mut self){self.mod_view=None;self.folder_cache=None;self.mod_sets.clear();self.mod_cache=None;self.mod_scan=None;self.mod_error=None;self.mod_search.clear();self.mod_page=0;}
 }
+// Re-running Smart Repair must replace the report, not embed it recursively.
+fn original_launch_error(status:&str)->String{
+ let original=if status.starts_with("SMART REPAIR\n"){status.rsplit("\nPIERWOTNY BŁĄD\n").next().unwrap_or(status).split("\n\nANALIZA MODÓW\n").next().unwrap_or(status)}else{status};
+ original.chars().take(16384).collect()
+}
+#[cfg(test)]mod diagnostic_repeat_tests{use super::*;#[test]fn repeated_reports_keep_only_the_original_error(){let first="Sprawdzanie zgodności modów: invalid TOML";let mut text=first.to_owned();for _ in 0..30{text=format!("SMART REPAIR\nMinecraft: 1.21.4\n\nPIERWOTNY BŁĄD\n{}\n\nANALIZA MODÓW\nreport",original_launch_error(&text));}assert_eq!(original_launch_error(&text),first);assert_eq!(text.matches("SMART REPAIR").count(),1);}}
 #[cfg(test)]mod instance_binding_tests{
  use super::*;
  #[test]fn imported_folder_survives_loader_version_and_settings(){let mut c=Config::default();let p=PathBuf::from("test-import");c.set_active(p.clone());c.mc="1.21".into();c.fabric=false;c.forge=true;assert_eq!(c.active(),p);let c:Config=serde_json::from_slice(&serde_json::to_vec(&c).unwrap()).unwrap();assert_eq!(c.active(),p);}

@@ -696,7 +696,7 @@ pub fn launch_with_server(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,p
    rows=crate::mod_library::scan_root_cached(dir,&rows)?;
   }
   let loader=if neo{"neoforge"}else if forge{"forge"}else if use_quilt{"quilt"}else if use_fabric{"fabric"}else{"vanilla"};
-  if loader!="vanilla"{let broken=crate::mod_library::unverified_active(&rows);if !broken.is_empty(){return Err(format!("Nie można zweryfikować aktywnych modów:\n\n{}\n\nPliki zachowano. Otwórz Mody i wyłącz problematyczny JAR (ON → OFF) lub zastąp go zgodną, nieuszkodzoną kopią.",broken.join("\n\n")).into())}}
+  if loader!="vanilla"{let broken=crate::mod_library::unverified_active_for(&rows,loader);if !broken.is_empty(){return Err(format!("Nie można zweryfikować aktywnych modów:\n\n{}\n\nPliki zachowano. Otwórz Mody i wyłącz problematyczny JAR (ON → OFF) lub zastąp go zgodną, nieuszkodzoną kopią.",broken.join("\n\n")).into())}}
   let issues=crate::mod_library::preflight_rows(&rows,mc,loader);
   if !issues.is_empty(){return Err(format!("Konflikty aktywnych modów:\n{}",issues.join("\n")).into())}
   if loader!="vanilla"&&!recovery_mode{progress("Automatyczna weryfikacja Venbu FPS Pack (Modrinth, sumy SHA-1)");let report=mods_with_rows(dir,mc,loader,Some(&rows))?;progress(&report);let updated=crate::mod_library::scan_root_cached(dir,&rows)?;let issues=crate::mod_library::preflight_rows(&updated,mc,loader);if !issues.is_empty(){return Err(format!("Konflikty paczki FPS:\n{}",issues.join("\n")).into())}}else if recovery_mode{progress("Tryb awaryjny: pominięto zmiany paczki FPS");}

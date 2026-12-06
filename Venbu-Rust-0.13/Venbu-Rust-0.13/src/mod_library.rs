@@ -1,7 +1,9 @@
-use std::{fs,io::{Read,Write},path::{Path,PathBuf},collections::{BTreeSet,HashMap}};
+use std::{fs,io::{Read,Write},path::{Path,PathBuf},collections::{BTreeSet,BTreeMap,HashMap}};
 type R<T>=Result<T,Box<dyn std::error::Error>>;
+#[derive(Debug,Clone,Default)]
+struct LoaderMetadata{ids:BTreeSet<String>,mc_rules:Vec<String>,required:BTreeSet<String>}
 #[derive(Debug,Clone)]
-pub struct ModFile{pub path:PathBuf,pub name:String,pub enabled:bool,pub ids:BTreeSet<String>,pub loaders:BTreeSet<String>,pub mc_rules:Vec<String>,pub required: BTreeSet<String>,pub error:Option<String>,stamp:Option<(u64,std::time::SystemTime)>}
+pub struct ModFile{pub path:PathBuf,pub name:String,pub enabled:bool,pub ids:BTreeSet<String>,pub loaders:BTreeSet<String>,pub mc_rules:Vec<String>,pub required: BTreeSet<String>,pub error:Option<String>,by_loader:BTreeMap<String,LoaderMetadata>,loader_errors:BTreeMap<String,String>,stamp:Option<(u64,std::time::SystemTime)>}
 pub fn disabled_base(name:&str)->Option<&str>{
  let lower=name.to_ascii_lowercase();
  for suffix in [".disabled",".off",".disable",".inactive"]{if lower.ends_with(suffix){let b=&name[..name.len()-suffix.len()];if b.to_ascii_lowercase().ends_with(".jar"){return Some(b)}}}
@@ -61,7 +63,7 @@ pub fn plain(p:&Path)->R<fs::Metadata>{
  #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return Err("Reparse point w folderze modów".into())}}
  Ok(m)
 }
-fn entry(z:&mut zip::ZipArchive<fs::File>,name:&str)->R<Option<String>>{
+fn entry<Rd:Read+std::io::Seek>(z:&mut zip::ZipArchive<Rd>,name:&str)->R<Option<String>>{
  match z.by_name(name){Ok(f)=>{let mut b=String::new();f.take(1024*1024+1).read_to_string(&mut b)?;if b.len()>1024*1024{return Err("Za duże metadane moda".into())}Ok(Some(b))},Err(zip::result::ZipError::FileNotFound)=>Ok(None),Err(e)=>Err(e.into())}
 }
 fn file_stamp(meta:&fs::Metadata)->Option<(u64,std::time::SystemTime)>{Some((meta.len(),meta.modified().ok()?))}
@@ -70,14 +72,35 @@ pub fn describe(path:&Path)->R<ModFile>{
  let meta=plain(path)?;if !meta.is_file(){return Err("Mod nie jest zwykłym plikiem".into())}let before=file_stamp(&meta);
  let mut z=zip::ZipArchive::new(fs::File::open(path)?)?;
  let mut ids=BTreeSet::new();let mut loaders=BTreeSet::new();let mut mc_rules=Vec::new();let mut required=BTreeSet::new();
- if let Some(raw)=entry(&mut z,"fabric.mod.json")?{let v:serde_json::Value=serde_json::from_str(&raw)?;read_mc_rules(&v["depends"]["minecraft"],&mut mc_rules);if let Some(deps)=v["depends"].as_object(){required.extend(deps.keys().filter(|k|k.len()<=128).cloned());}if let Some(id)=v["id"].as_str(){ids.insert(id.to_owned());loaders.insert("fabric".into());}for p in v["provides"].as_array().into_iter().flatten(){if let Some(id)=p.as_str(){ids.insert(id.to_owned());}}}
- if let Some(raw)=entry(&mut z,"quilt.mod.json")?{let v:serde_json::Value=serde_json::from_str(&raw)?;for dep in v["quilt_loader"]["depends"].as_array().into_iter().flatten(){if dep["id"]=="minecraft"{read_mc_rules(&dep["versions"],&mut mc_rules);}else if dep["optional"]!=true{if let Some(id)=dep["id"].as_str(){required.insert(id.to_owned());}}}if let Some(id)=v["quilt_loader"]["id"].as_str(){ids.insert(id.to_owned());loaders.insert("quilt".into());}}
- for (file,loader) in [("META-INF/mods.toml","forge"),("META-INF/neoforge.mods.toml","neoforge")]{
-  if let Some(raw)=entry(&mut z,file)?{let v:toml::Value=toml::from_str(&raw)?;if let Some(deps)=v.get("dependencies").and_then(|x|x.as_table()){for list in deps.values().filter_map(|x|x.as_array()){for dep in list{if dep.get("mandatory").and_then(|x|x.as_bool())==Some(true)||dep.get("type").and_then(|x|x.as_str())==Some("required"){if let Some(id)=dep.get("modId").and_then(|x|x.as_str()){required.insert(id.to_owned());}}if dep.get("modId").and_then(|x|x.as_str())==Some("minecraft"){if let Some(range)=dep.get("versionRange").and_then(|x|x.as_str()){mc_rules.push(range.to_owned());}}}}}if let Some(mods)=v.get("mods").and_then(|x|x.as_array()){for m in mods{if let Some(id)=m.get("modId").and_then(|x|x.as_str()){ids.insert(id.to_owned());loaders.insert(loader.into());}}}}
+ let mut by_loader=BTreeMap::new();let mut loader_errors=BTreeMap::new();
+ for (file,loader) in [("fabric.mod.json","fabric"),("quilt.mod.json","quilt"),("META-INF/mods.toml","forge"),("META-INF/neoforge.mods.toml","neoforge")]{
+  let result=(||->R<Option<LoaderMetadata>>{
+   let Some(raw)=entry(&mut z,file)? else{return Ok(None)};
+   let mut m=LoaderMetadata::default();
+   match loader{
+    "fabric"=>{let v:serde_json::Value=serde_json::from_str(&raw)?;let id=v["id"].as_str().filter(|s|!s.is_empty()).ok_or("Missing Fabric mod ID")?;m.ids.insert(id.to_owned());read_mc_rules(&v["depends"]["minecraft"],&mut m.mc_rules);if let Some(deps)=v["depends"].as_object(){m.required.extend(deps.keys().filter(|k|k.len()<=128).cloned());}for p in v["provides"].as_array().into_iter().flatten(){if let Some(id)=p.as_str(){m.ids.insert(id.to_owned());}}}
+    "quilt"=>{let v:serde_json::Value=serde_json::from_str(&raw)?;let id=v["quilt_loader"]["id"].as_str().filter(|s|!s.is_empty()).ok_or("Missing Quilt mod ID")?;m.ids.insert(id.to_owned());for dep in v["quilt_loader"]["depends"].as_array().into_iter().flatten(){if dep["id"]=="minecraft"{read_mc_rules(&dep["versions"],&mut m.mc_rules);}else if dep["optional"]!=true{if let Some(id)=dep["id"].as_str(){m.required.insert(id.to_owned());}}}}
+    _=>{let v:toml::Value=toml::from_str(&raw)?;if let Some(mods)=v.get("mods").and_then(|x|x.as_array()){for item in mods{if let Some(id)=item.get("modId").and_then(|x|x.as_str()){if !id.is_empty(){m.ids.insert(id.to_owned());}}}}if m.ids.is_empty(){return Err("Missing Forge/NeoForge mod ID".into())}if let Some(deps)=v.get("dependencies").and_then(|x|x.as_table()){for (owner,list) in deps{if !m.ids.contains(owner){continue}if let Some(list)=list.as_array(){for dep in list{if dep.get("mandatory").and_then(|x|x.as_bool())==Some(true)||dep.get("type").and_then(|x|x.as_str())==Some("required"){if let Some(id)=dep.get("modId").and_then(|x|x.as_str()){m.required.insert(id.to_owned());if id=="minecraft"{if let Some(range)=dep.get("versionRange").and_then(|x|x.as_str()){m.mc_rules.push(range.to_owned());}}}}}}}}}
+   }
+   Ok(Some(m))
+  })();
+  match result{Ok(Some(m))=>{ids.extend(m.ids.iter().cloned());loaders.insert(loader.to_owned());mc_rules.extend(m.mc_rules.iter().cloned());required.extend(m.required.iter().cloned());by_loader.insert(loader.to_owned(),m);},Ok(None)=>{},Err(e)=>{loader_errors.insert(loader.to_owned(),format!("{file}: {e}"));}}
  }
+ let error=if ids.is_empty(){Some(if loader_errors.is_empty(){"Nieznany modloader lub brak metadanych".into()}else{loader_errors.values().cloned().collect::<Vec<_>>().join("\n")})}else{None};
  let after=plain(path).ok().filter(|m|m.is_file()).and_then(|m|file_stamp(&m));let stamp=before.filter(|s|Some(*s)==after);
- Ok(ModFile{path:path.to_owned(),name:name.clone(),enabled:active_name(&name),error:if ids.is_empty(){Some("Nieznany modloader lub brak metadanych".into())}else{None},ids,loaders,mc_rules,required,stamp})
+ Ok(ModFile{path:path.to_owned(),name:name.clone(),enabled:active_name(&name),error,ids,loaders,mc_rules,required,by_loader,loader_errors,stamp})
 }
+// Resolve only the selected loader's metadata. A malformed descriptor for another
+// loader must not reject a valid Fabric JAR, but a malformed selected descriptor must.
+fn for_loader(m:&ModFile,loader:&str)->ModFile{
+ let mut row=m.clone();
+ let key=if loader=="quilt"&&!m.by_loader.contains_key("quilt")&&!m.loader_errors.contains_key("quilt"){"fabric"}else{loader};
+ if let Some(meta)=m.by_loader.get(key){row.ids=meta.ids.clone();row.mc_rules=meta.mc_rules.clone();row.required=meta.required.clone();row.error=None;}
+ else if let Some(error)=m.loader_errors.get(key){row.ids.clear();row.mc_rules.clear();row.required.clear();row.error=Some(error.clone());}
+ else if !m.by_loader.is_empty(){row.ids.clear();row.mc_rules.clear();row.required.clear();}
+ row
+}
+pub fn unverified_active_for(rows:&[ModFile],loader:&str)->Vec<String>{let selected=rows.iter().filter(|m|m.enabled).map(|m|for_loader(m,loader)).collect::<Vec<_>>();unverified_active(&selected)}
 // Separate runtime files from the complete, recursive library.
 pub fn is_root_mod(dir:&Path,m:&ModFile)->bool{m.path.parent()==Some(dir.join("mods").as_path())}
 // Show unreadable active runtime files even if no Minecraft version can be inferred.
@@ -95,7 +118,7 @@ fn walk(root:&Path,recursive:bool,depth:usize,budget:&mut usize,rows:&mut Vec<Mo
   if let Some(old)=previous.get(path.as_path()){
    if old.stamp.is_some()&&old.stamp==file_stamp(&meta)&&old.error.is_none(){rows.push((**old).clone());continue}
   }
-  match describe(&path){Ok(m)=>rows.push(m),Err(e)=>rows.push(ModFile{path,name:name.clone(),enabled:active_name(&name),ids:BTreeSet::new(),loaders:BTreeSet::new(),mc_rules:Vec::new(),required:BTreeSet::new(),error:Some(e.to_string()),stamp:None})}
+  match describe(&path){Ok(m)=>rows.push(m),Err(e)=>rows.push(ModFile{path,name:name.clone(),enabled:active_name(&name),ids:BTreeSet::new(),loaders:BTreeSet::new(),mc_rules:Vec::new(),required:BTreeSet::new(),error:Some(e.to_string()),by_loader:BTreeMap::new(),loader_errors:BTreeMap::new(),stamp:None})}
  }Ok(())
 }
 fn scan_impl(dir:&Path,recursive:bool,include_archives:bool,previous:&[ModFile])->R<Vec<ModFile>>{
@@ -358,7 +381,9 @@ pub fn preflight_rows(rows:&[ModFile],mc:&str,loader:&str)->Vec<String>{
  if loader=="vanilla"{return vec![]}
  let mut ids=std::collections::BTreeMap::<String,String>::new();
  let mut issues=Vec::new();
- for m in rows.iter().filter(|m|m.enabled){
+ for original in rows.iter().filter(|m|m.enabled){
+  let selected=for_loader(original,loader);let m=&selected;
+  if m.error.is_some(){issues.push(format!("Plik: {} | {}",m.name,m.error.as_deref().unwrap_or("Unknown metadata error")));continue}
   // Managed Core is checked and replaced by its own receipt-based installer.
   if m.ids.contains("venbu_core"){continue}
   if !m.loaders.is_empty()&&!supports(m,loader){issues.push(format!("Plik: {} | Problem: niewłaściwy modloader. Mod: {}; wybrano: {loader}. Rozwiązanie: pobierz wariant dla {loader} lub wyłącz ten plik.",m.name,m.loaders.iter().cloned().collect::<Vec<_>>().join(", ")));}
@@ -378,18 +403,41 @@ pub fn preflight_rows(rows:&[ModFile],mc:&str,loader:&str)->Vec<String>{
  }
 }
 
+// Read declared Fabric Jar-in-Jar metadata in memory, never extract or run code.
+// A bounded scan only adds known provided IDs; unknown nested dependencies remain advisory.
+fn nested_fabric_ids<Rd:Read+std::io::Seek>(z:&mut zip::ZipArchive<Rd>,depth:usize,bytes:&mut u64,count:&mut usize,provided:&mut BTreeSet<String>){
+ if depth>4||*bytes==0||*count==0{return}
+ let Ok(Some(raw))=entry(z,"fabric.mod.json")else{return};
+ let Ok(v)=serde_json::from_str::<serde_json::Value>(&raw)else{return};
+ if depth>0{let Some(id)=v["id"].as_str().filter(|s|!s.is_empty())else{return};provided.insert(id.to_owned());for id in v["provides"].as_array().into_iter().flatten().filter_map(|x|x.as_str()){provided.insert(id.to_owned());}}
+ if depth==4{return}
+ for jar in v["jars"].as_array().into_iter().flatten(){
+  if *count==0||*bytes==0{break}
+  let Some(name)=jar["file"].as_str()else{continue};
+  if name.len()>512||!name.ends_with(".jar"){continue}
+  let Ok(mut f)=z.by_name(name)else{continue};let size=f.size();
+  if size==0||size>16*1024*1024||size>*bytes{continue}
+  *count-=1;*bytes-=size;
+  let mut data=Vec::new();
+  if f.by_ref().take(size+1).read_to_end(&mut data).is_err()||data.len() as u64!=size{continue}
+  if let Ok(mut nested)=zip::ZipArchive::new(std::io::Cursor::new(data)){nested_fabric_ids(&mut nested,depth+1,bytes,count,provided);}
+ }
+}
+
 pub fn dependency_report(dir:&Path,mc:&str,loader:&str)->R<String>{
- let rows=scan(dir)?;
- let mut provided:BTreeSet<String>=rows.iter().filter(|m|m.enabled).flat_map(|m|m.ids.iter().cloned()).collect();
+ let raw=scan(dir)?;
+ let rows=raw.iter().map(|m|for_loader(m,loader)).collect::<Vec<_>>();
+ let mut provided:BTreeSet<String>=rows.iter().filter(|m|m.enabled&&m.error.is_none()&&supports(m,loader)).flat_map(|m|m.ids.iter().cloned()).collect();
+ if matches!(loader,"fabric"|"quilt"){let mut bytes=128*1024*1024u64;let mut count=512usize;for m in rows.iter().filter(|m|m.enabled&&m.error.is_none()&&supports(m,loader)){if let Ok(f)=fs::File::open(&m.path){if let Ok(mut z)=zip::ZipArchive::new(f){nested_fabric_ids(&mut z,0,&mut bytes,&mut count,&mut provided);}}}}
  for builtin in ["minecraft","java"]{provided.insert(builtin.into());}
  // Only the selected loader is provided by the runtime. Quilt supports Fabric loader metadata.
  for builtin in match loader {"fabric"=>&["fabricloader"][..],"quilt"=>&["quilt_loader","fabricloader"][..],"forge"=>&["forge"][..],"neoforge"=>&["neoforge"][..],_=>&[][..]}{provided.insert((*builtin).into());}
- let mut findings=preflight_rows(&rows,mc,loader);
+ let mut findings=preflight_rows(&raw,mc,loader);
  if loader=="vanilla"&&rows.iter().any(|m|m.enabled&&!managed_component(m)){findings.push("Vanilla nie ładuje zwykłych modów JAR. Wybierz właściwy loader.".into());}
- for m in rows.iter().filter(|m|m.enabled){
+ for m in rows.iter().filter(|m|m.enabled&&m.error.is_none()&&supports(m,loader)){
   for id in m.required.difference(&provided){let disabled=rows.iter().find(|r|!r.enabled&&r.ids.contains(id));findings.push(if let Some(d)=disabled{format!("Plik: {} | Możliwa brakująca zależność: {id}. Znaleziono wyłączony plik {}. Sprawdź zgodność przed jego włączeniem.",m.name,d.name)}else{format!("Plik: {} | Możliwa brakująca zależność: {id}. Sprawdź wymagania autora i zainstaluj zgodną wersję; zależność może być wbudowana.",m.name)});}
  }
- for m in rows.iter().filter(|m|m.enabled&&m.error.is_some()){findings.push(format!("Plik: {} | Nie można odczytać metadanych: {}. Sprawdź, czy JAR nie jest uszkodzony lub nie należy do innego loadera.",m.name,m.error.as_deref().unwrap_or("Unknown metadata error")));}
+
  if findings.is_empty(){Ok("Nie wykryto znanych konfliktów ani brakujących zależności najwyższego poziomu. Nie gwarantuje to zgodności wszystkich modów.".into())}
  else{findings.truncate(100);Ok(findings.join("\n"))}
 }
@@ -476,7 +524,7 @@ pub fn dependency_report(dir:&Path,mc:&str,loader:&str)->R<String>{
 pub fn smart_repair(dir:&Path,mc:&str,loader:&str)->R<String>{
  crate::guardian::ensure_game_stopped(dir)?;
  if !crate::mod_sets::owned_instance(dir,&crate::base()){return Err("Automatyczna naprawa jest dostępna tylko dla instancji należących do Venbu. Użyj szczegółów diagnostyki dla zewnętrznego folderu.".into())}
- let rows=scan(dir)?;let mut targets=Vec::new();let mut report=Vec::new();
+ let rows=scan(dir)?.into_iter().map(|m|for_loader(&m,loader)).collect::<Vec<_>>();let mut targets=Vec::new();let mut report=Vec::new();
  for m in rows.iter().filter(|m|m.enabled&&!managed_component(m)){
   let reason=if foreign_launcher(m){Some("integracja innego launchera")}else if loader!="vanilla"&&!m.loaders.is_empty()&&!supports(m,loader){Some("niezgodny modloader")}else if !m.mc_rules.is_empty()&&m.mc_rules.iter().all(|r|exact_version(r.trim().trim_start_matches('=')))&&version_compatibility(m,mc)==Some(false){Some("niezgodna wersja Minecraft")}else{None};
   if let Some(reason)=reason{targets.push((m.path.clone(),m.name.clone(),reason));}
@@ -515,8 +563,16 @@ pub fn disable_ordinary_for_diagnostics(dir:&Path)->R<String>{
 
 #[cfg(test)]mod final_compatibility_tests{use super::*;#[test]fn only_unambiguous_fabric_ranges_are_blocking(){assert!(hard_version_rule(">=1.21.1 <1.21.4","fabric"));assert!(!hard_version_rule(">=1.21.1 <1.21.4","forge"));assert!(!hard_version_rule("~1.21.1","fabric"));assert!(!hard_version_rule(">=1.21.1 || 1.21.4","fabric"));assert_eq!(version_rule(">=1.21.1 <1.21.4","1.21.4"),Some(false));}}
 
-#[cfg(test)]mod final_mod_search_tests{use super::*;#[test]fn searches_across_filename_and_id(){let root=Path::new("mods");let m=ModFile{path:root.join("Fabric-Example.jar"),name:"Fabric-Example.jar".into(),enabled:true,ids:BTreeSet::from(["example_id".into()]),loaders:BTreeSet::new(),mc_rules:vec![],required:BTreeSet::new(),error:None,stamp:None};assert!(mod_query_matches(&m,root,"fabric example_id"));assert!(!mod_query_matches(&m,root,"fabric absent"));assert!(mod_query_matches(&m,root,""));}}
+#[cfg(test)]mod final_mod_search_tests{use super::*;#[test]fn searches_across_filename_and_id(){let root=Path::new("mods");let m=ModFile{path:root.join("Fabric-Example.jar"),name:"Fabric-Example.jar".into(),enabled:true,ids:BTreeSet::from(["example_id".into()]),loaders:BTreeSet::new(),mc_rules:vec![],required:BTreeSet::new(),error:None,by_loader:BTreeMap::new(),loader_errors:BTreeMap::new(),stamp:None};assert!(mod_query_matches(&m,root,"fabric example_id"));assert!(!mod_query_matches(&m,root,"fabric absent"));assert!(mod_query_matches(&m,root,""));}}
 
 #[cfg(test)]mod unreadable_runtime_tests{use super::*;
  #[test]fn broken_active_jar_is_visible_and_can_be_disabled_without_deleting_it(){let d=tempfile::tempdir().unwrap();let dir=d.path();let mods=dir.join("mods");fs::create_dir(&mods).unwrap();let p=mods.join("problematic-long-mod-name.jar");fs::write(&p,b"not a zip").unwrap();let rows=std::sync::Arc::new(scan(dir).unwrap());let report=unverified_active(&rows);assert_eq!(report.len(),1);assert!(report[0].contains("problematic-long-mod-name.jar"));assert!(report[0].contains(rows[0].error.as_ref().unwrap().as_str()));let v=LibraryView::current_only(rows,dir,"",0,"1.21.4",None);assert_eq!(v.visible.len(),1);assert_eq!(v.on,1);let off=crate::instances::toggle_mod(dir,&p).unwrap();assert_eq!(fs::read(off).unwrap(),b"not a zip");assert!(!p.exists());assert!(unverified_active(&scan(dir).unwrap()).is_empty());}
+}
+
+#[cfg(test)]mod loader_metadata_regressions{use super::*;
+ fn jar(path:&Path,entries:&[(&str,&[u8])]){let mut z=zip::ZipWriter::new(fs::File::create(path).unwrap());for (name,bytes) in entries{z.start_file(*name,zip::write::SimpleFileOptions::default()).unwrap();z.write_all(bytes).unwrap();}z.finish().unwrap();}
+ #[test]fn valid_fabric_ignores_invalid_foreign_toml(){let d=tempfile::tempdir().unwrap();let mods=d.path().join("mods");fs::create_dir(&mods).unwrap();jar(&mods.join("multi.jar"),&[("fabric.mod.json",br#"{"id":"multi","depends":{"minecraft":"1.21.4"}}"#),("META-INF/mods.toml",b"[[dependencies.${mod_id}]]")]);let rows=scan(d.path()).unwrap();assert!(rows[0].error.is_none());assert!(unverified_active_for(&rows,"fabric").is_empty());assert!(preflight_rows(&rows,"1.21.4","fabric").is_empty());assert!(!unverified_active_for(&rows,"forge").is_empty());assert!(!preflight_rows(&rows,"1.21.4","forge").is_empty());assert!(!preflight_rows(&rows,"1.21.3","fabric").is_empty());}
+ #[test]fn foreign_dependencies_do_not_leak_into_fabric(){let d=tempfile::tempdir().unwrap();let mods=d.path().join("mods");fs::create_dir(&mods).unwrap();jar(&mods.join("multi.jar"),&[("fabric.mod.json",br#"{"id":"multi","depends":{"minecraft":"1.21.4"}}"#),("META-INF/neoforge.mods.toml",b"[[mods]]\nmodId='multi'\n[[dependencies.multi]]\nmodId='neoforge'\ntype='required'\n")]);assert!(!dependency_report(d.path(),"1.21.4","fabric").unwrap().contains("zależność: neoforge"));assert!(dependency_report(d.path(),"1.21.4","neoforge").unwrap().contains("Nie wykryto"));}
+ #[test]fn malformed_selected_fabric_still_blocks(){let d=tempfile::tempdir().unwrap();let mods=d.path().join("mods");fs::create_dir(&mods).unwrap();jar(&mods.join("multi.jar"),&[("fabric.mod.json",b"{broken"),("META-INF/mods.toml",b"[[mods]]\nmodId='multi'\n")]);let rows=scan(d.path()).unwrap();assert!(!unverified_active_for(&rows,"fabric").is_empty());assert!(unverified_active_for(&rows,"forge").is_empty());}
+ #[test]fn declared_nested_ids_satisfy_advisory_dependencies(){let d=tempfile::tempdir().unwrap();let mods=d.path().join("mods");fs::create_dir(&mods).unwrap();let nested=d.path().join("nested.jar");jar(&nested,&[("fabric.mod.json",br#"{"id":"fabric-key-binding-api-v1","version":"1"}"#)]);let bytes=fs::read(nested).unwrap();jar(&mods.join("api.jar"),&[("fabric.mod.json",br#"{"id":"api","jars":[{"file":"META-INF/jars/nested.jar"}]}"#),("META-INF/jars/nested.jar",&bytes)]);jar(&mods.join("consumer.jar"),&[("fabric.mod.json",br#"{"id":"consumer","depends":{"fabric-key-binding-api-v1":"*"}}"#)]);assert!(!dependency_report(d.path(),"1.21.4","fabric").unwrap().contains("zależność: fabric-key-binding-api-v1"));}
 }
