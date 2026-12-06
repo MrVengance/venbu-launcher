@@ -220,12 +220,15 @@ impl App{
   let dir=tempfile::tempdir().unwrap();
   let instance=dir.path().join("test-game");std::fs::create_dir_all(instance.join("mods")).unwrap();
   let ctx=egui::Context::default();super::super::configure_theme(&ctx,0);
-  let mut cfg=Config::default();cfg.language=super::super::i18n::Language::Pl;cfg.instance=instance.clone();cfg.onboarding_done=true;
+  let mut cfg=Config::default();cfg.language=super::super::i18n::Language::Pl;cfg.instance=instance.clone();cfg.onboarding_done=true;cfg.fabric=true;cfg.quilt=false;cfg.forge=false;cfg.neo=false;cfg.mc="1.21.4".into();
   let mut app=super::super::create_app(&ctx,cfg,vec![],String::new(),None,None);
   app.folder_cache=Some((Instant::now(),vec![instance.clone(),dir.path().join("very-long-example-import-folder-name")]));
   app.dashboard.result=Some(discovery::Discovery{candidates:vec![discovery::Candidate{source:instance.clone(),mods:12,packs:2,worlds:1,settings:true},discovery::Candidate{source:dir.path().join("very-long-example-import-folder-name"),mods:2,packs:0,worlds:0,settings:false}],limited:false});
   app.dashboard.selected_launcher=Some(discovery::Launcher::Ogulniega);
   app.mod_context=Some(instance.clone());app.mod_cache=Some((instance,Instant::now(),std::sync::Arc::new(vec![])));
+  super::super::mod_catalog::populate_test(&mut app);
+  super::super::performance_ui::populate_test(&mut app);
+  super::super::repair_ui::populate_test(&mut app);
   for(width,height)in [(1480.,900.),(1580.,960.),(1920.,1080.),(2560.,1440.)]{
    for(tab,sub,merge)in [(0,0,false),(0,1,false),(0,2,false),(0,3,false),(0,3,true),(1,0,false),(1,1,false),(2,0,false),(2,1,false),(2,2,false),(2,3,false),(3,0,false),(4,0,false)]{
     app.tab=tab;app.dashboard.page=sub;app.settings_page=sub;app.mod_section=if tab==1{sub}else{0};app.dashboard.excluded_sources.clear();if merge{app.dashboard.excluded_sources.insert(1);}

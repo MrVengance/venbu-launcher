@@ -106,3 +106,10 @@ pub fn show(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context){
  #[test]fn results_cannot_install_in_another_context(){let c=context("1.21.4");let mut s=State::default();s.request=Some(Request{context:c.clone(),query:"x".into(),offset:0});s.rows.push(ResultRow{hit:hit(),icon:None});s.received=true;assert!(s.can_install(&c,"test123"));assert!(!s.can_install(&c,"other"));let mut other=c.clone();other.dir=PathBuf::from("b");assert!(!s.can_install(&other,"test123"));assert!(!s.can_install(&context("1.21.3"),"test123"));other.loader="forge";assert!(!s.can_install(&other,"test123"));s.invalidate(&other);assert!(s.rows.is_empty());}
  #[test]fn stale_network_response_is_discarded(){let c=context("1.21.4");let request=Request{context:c.clone(),query:"x".into(),offset:0};let (tx,rx)=mpsc::channel();let mut s=State::default();s.request=Some(request.clone());s.pending=Some((request,rx));let other=context("1.21.3");s.invalidate(&other);tx.send(Ok(vec![hit()])).unwrap();s.poll(&other,&egui::Context::default());assert!(s.rows.is_empty());assert!(s.pending.is_none());}
 }
+
+#[cfg(test)]pub(crate) fn populate_test(app:&mut App){
+ let context=Context{dir:app.cfg.active(),mc:app.cfg.mc.clone(),loader:loader(app)};
+ let state=&mut app.mod_catalog;
+ state.request=Some(Request{context,query:"fixture".into(),offset:0});state.received=true;
+ state.rows=(0..12).map(|i|ResultRow{hit:engine::ModSearchHit{project:format!("fixture{i}"),title:"A very long example mod title for a layout regression".into(),author:"Example developer with long name".into(),description:"An intentionally long synthetic test description for layout only. No actual network result.".repeat(3),downloads:123456,icon_url:None,icon_rgba:None},icon:None}).collect();
+}

@@ -72,8 +72,12 @@ public abstract class RenderMixin {
   if(active&&(now-venbu$targetPoll>=1_000_000_000L||venbu$targetPoll==0)){
    venbu$targetPoll=now;venbu$effectiveTarget=AdaptivePolicy.effectiveTarget(venbu$target,mc.options.getMaxFps().getValue(),mc.getWindow().getRefreshRate(),mc.options.getEnableVsync().getValue());
   }
+  long epoch=venbu$controller.resetEpoch();
   int level=venbu$controller.sample(now,active,venbu$effectiveTarget);
-  if(!venbu$controller.ready&&venbu$seenWindow!=0){
+  // Reset even before the first completed window. A target change or suspend
+  // must not mix CPU/GC/GPU measurements from the previous timing epoch.
+  if(venbu$controller.resetEpoch()!=epoch){
+   if(venbu$gpu!=null)venbu$gpu.clearLatest();
    venbu$seenWindow=0;venbu$policy.reset();venbu$coordinator.reset();if(venbu$smartChunks)ChunkUploadBudget.reset();venbu$baseline=now;
    venbu$renderTotal=venbu$renderCount=0;
    if(venbu$metrics&&active){venbu$memory.gcMillis();venbu$lastCpu=venbu$cpuTime();}

@@ -1,1 +1,1 @@
-{"schemaVersion":1,"id":"venbu_core","version":"1.5.7","name":"Venbu Core","environment":"client","mixins":["venbu.mixins.json"],"depends":{"fabricloader":">=0.16.10","minecraft":"1.21.4","java":">=21"}}
+{"schemaVersion":1,"id":"venbu_core","version":"1.5.8","name":"Venbu Core","environment":"client","mixins":["venbu.mixins.json"],"depends":{"fabricloader":">=0.16.10","minecraft":"1.21.4","java":">=21"}}

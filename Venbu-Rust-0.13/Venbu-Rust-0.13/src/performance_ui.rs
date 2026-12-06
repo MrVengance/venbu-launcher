@@ -56,3 +56,8 @@ pub fn show(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context){
  });
  if export{let dir=current.dir;app.operation(ctx,"CSV…",move||benchmark::analyze(&dir,&super::base().join("benchmarks")).map_err(|e|e.to_string()));}
 }
+
+#[cfg(test)]pub(crate) fn populate_test(app:&mut App){
+ let current=Context{dir:app.cfg.active(),mc:app.cfg.mc.clone(),key:app.cfg.key(),manual:if app.cfg.smart_ram{None}else{Some(app.cfg.ram)}};
+ app.performance_view.snapshot=Some((current,Snapshot{available:18,total:32,mods:30,plan:performance::plan(32,18,30,None,false),report:Ok(benchmark::Report{current:vec![(120.,8.3),(110.,9.1),(160.,6.25)],previous:vec![(100.,10.)],summary:"Synthetic layout fixture only — not benchmark evidence.".into()})}));
+}

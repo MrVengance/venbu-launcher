@@ -1,5 +1,5 @@
 plugins { id 'fabric-loom' version '1.9.2' }
-version = '1.5.7'
+version = '1.5.8'
 def mc = providers.gradleProperty('mc').getOrElse('1.21.4')
 def yarn = providers.gradleProperty('yarn').getOrElse('1.21.4+build.8')
 def javaMajor = providers.gradleProperty('javaMajor').getOrElse('21').toInteger()

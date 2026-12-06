@@ -1,5 +1,21 @@
 import pl.venbu.core.FrameController;
-public class FrameTest {public static void main(String[] args){var c=new FrameController();long t=1;for(int i=0;i<400;i++){c.sample(t,true,180);t+=10_000_000;}if(!c.ready||Math.abs(c.fps-100)>0.01||Math.abs(c.low-100)>0.01)throw new AssertionError();for(int i=0;i<400;i++){c.sample(t,true,180);t+=10_000_000;}if(c.sample(t,true,180)<1)throw new AssertionError();if(c.sample(t,true,60)!=0||c.ready)throw new AssertionError("target change must reset history");c.sample(t+1,false,60);if(c.ready)throw new AssertionError();var recover=new FrameController();long n=1;int level=0;for(int i=0;i<800;i++){level=recover.sample(n,true,180);n+=10_000_000;}if(level<1)throw new AssertionError("degrade");for(int i=0;i<6500;i++){level=recover.sample(n,true,180);n+=5_555_556;}if(level!=0)throw new AssertionError("recover at capped FPS");recover.sample(n+3_000_000_000L,true,180);if(recover.ready||recover.fps!=0)throw new AssertionError("stall reset");var spikes=new FrameController();long time=1;spikes.sample(time,true,100);for(int j=0;j<280;j++){time+=10_000_000;spikes.sample(time,true,100);}for(int j=0;j<10;j++){time+=20_000_000;spikes.sample(time,true,100);}if(!spikes.ready||Math.abs(spikes.low-50)>0.01||Math.abs(spikes.low01-50)>0.01)throw new AssertionError("slow tail");stutterRegression();sustainedSpikes();rareSevereSpikes();selectionRegression();invalidTarget();clockRegression();System.out.println("PASS");}
+public class FrameTest {public static void main(String[] args){var c=new FrameController();long t=1;for(int i=0;i<400;i++){c.sample(t,true,180);t+=10_000_000;}if(!c.ready||Math.abs(c.fps-100)>0.01||Math.abs(c.low-100)>0.01)throw new AssertionError();for(int i=0;i<400;i++){c.sample(t,true,180);t+=10_000_000;}if(c.sample(t,true,180)<1)throw new AssertionError();if(c.sample(t,true,60)!=0||c.ready)throw new AssertionError("target change must reset history");c.sample(t+1,false,60);if(c.ready)throw new AssertionError();var recover=new FrameController();long n=1;int level=0;for(int i=0;i<800;i++){level=recover.sample(n,true,180);n+=10_000_000;}if(level<1)throw new AssertionError("degrade");for(int i=0;i<6500;i++){level=recover.sample(n,true,180);n+=5_555_556;}if(level!=0)throw new AssertionError("recover at capped FPS");recover.sample(n+3_000_000_000L,true,180);if(recover.ready||recover.fps!=0)throw new AssertionError("stall reset");var spikes=new FrameController();long time=1;spikes.sample(time,true,100);for(int j=0;j<280;j++){time+=10_000_000;spikes.sample(time,true,100);}for(int j=0;j<10;j++){time+=20_000_000;spikes.sample(time,true,100);}if(!spikes.ready||Math.abs(spikes.low-50)>0.01||Math.abs(spikes.low01-50)>0.01)throw new AssertionError("slow tail");stutterRegression();sustainedSpikes();rareSevereSpikes();selectionRegression();invalidTarget();clockRegression();epochRegression();System.out.println("PASS");}
+ private static void epochRegression(){
+  var c=new FrameController();long now=1;
+  c.sample(now,true,120);long initial=c.resetEpoch();
+  c.sample(now+=10_000_000L,true,120);
+  if(c.resetEpoch()!=initial)throw new AssertionError("ordinary frame resets epoch");
+  c.sample(now+=10_000_000L,true,180);
+  if(c.resetEpoch()==initial||c.ready)throw new AssertionError("target change before first window");
+  long changed=c.resetEpoch();
+  c.sample(now+=3_000_000_000L,true,180);
+  if(c.resetEpoch()==changed||c.ready)throw new AssertionError("suspend before first window");
+  long resumed=c.resetEpoch();
+  c.sample(now+=1,true,180);
+  if(c.resetEpoch()!=resumed)throw new AssertionError("ordinary frame after resume");
+  c.sample(now+=1,false,180);
+  if(c.resetEpoch()==resumed)throw new AssertionError("focus reset");
+ }
  private static void clockRegression(){
   var c=new FrameController();long n=10_000_000_000L;
   c.sample(n,true,100);for(int j=0;j<310;j++){n+=10_000_000L;c.sample(n,true,100);}

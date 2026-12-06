@@ -9,6 +9,8 @@ public final class FrameController {
  private int count,cursor,bad,good,level,lastTarget;
  private long last,window,frames,total,stutters,severeStutters,maxFrame,stutterThreshold;
  private boolean started;
+ private long resetEpoch;
+ public long resetEpoch(){return resetEpoch;}
  public double fps,p95,low,low01;
  public boolean ready;
  public long completedWindows,windowFrames,windowNanos;
@@ -94,6 +96,7 @@ public final class FrameController {
  }
 
  public void reset(){
+  resetEpoch++;
   started=false;last=window=frames=total=0;
   count=cursor=bad=good=level=lastTarget=0;
   ready=false;fps=p95=low=low01=0;

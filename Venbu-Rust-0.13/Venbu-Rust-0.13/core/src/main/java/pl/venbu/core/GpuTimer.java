@@ -9,7 +9,7 @@ import org.lwjgl.opengl.GL33;
 public final class GpuTimer {
  private int start,end;
  private long nextSample,nextPoll;
- private boolean disabled,pending,recording;
+ private boolean disabled,pending,recording,validSample;
  private double latest=-1;
  public void begin(boolean active){begin(active,System.nanoTime());}
  public void begin(boolean active,long now){
@@ -26,11 +26,11 @@ public final class GpuTimer {
     long a=GL33.glGetQueryObjectui64(start,GL15.GL_QUERY_RESULT);
     long b=GL33.glGetQueryObjectui64(end,GL15.GL_QUERY_RESULT);
     double ms=(b-a)/1e6;
-    if(active&&Double.isFinite(ms)&&ms>0&&ms<=2000)latest=ms;
+    if(active&&validSample&&Double.isFinite(ms)&&ms>0&&ms<=2000)latest=ms;
     pending=false;
    }}
-   if(!active){latest=-1;return;}
-   if(!pending&&(nextSample==0||now-nextSample>=0)){nextSample=now+500_000_000L;GL33.glQueryCounter(start,GL33.GL_TIMESTAMP);recording=true;}
+   if(!active){clearLatest();return;}
+   if(!pending&&(nextSample==0||now-nextSample>=0)){nextSample=now+500_000_000L;GL33.glQueryCounter(start,GL33.GL_TIMESTAMP);recording=true;validSample=true;}
   }catch(RuntimeException|LinkageError e){disabled=true;recording=false;pending=false;latest=-1;}
  }
  public void end(){
@@ -40,6 +40,8 @@ public final class GpuTimer {
   catch(RuntimeException|LinkageError e){disabled=true;pending=false;latest=-1;}
  }
  public boolean needsIdlePoll(){return !disabled&&(pending||recording);}
- public void clearLatest(){latest=-1;}
+ // Outstanding queries are drained without blocking, but their values must
+ // never cross a world, focus or frame-controller epoch boundary.
+ public void clearLatest(){latest=-1;validSample=false;}
  public double consume(){double value=latest;latest=-1;return value;}
 }

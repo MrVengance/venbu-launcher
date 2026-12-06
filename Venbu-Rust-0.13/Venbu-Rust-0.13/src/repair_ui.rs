@@ -38,3 +38,8 @@ pub fn show(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context){
  if apply{if let Some((c,plan))=state.plan.take(){if c==current&&idle{app.operation(ctx,tr("Naprawa wybranych plików…"),move||mod_library::apply_repair(&plan).map_err(|e|e.to_string()));}}}
  ui.separator();
 }
+
+#[cfg(test)]pub(crate) fn populate_test(app:&mut App){
+ let current=Context{dir:app.cfg.active(),mc:app.cfg.mc.clone(),loader:if app.cfg.fabric{"fabric"}else{"vanilla"}};
+ if let Ok(plan)=mod_library::repair_plan(&current.dir,&current.mc,current.loader){app.repair.plan=Some((current,plan));}
+}

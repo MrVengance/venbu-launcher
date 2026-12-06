@@ -840,7 +840,7 @@ fn universal_agent(root:&Path)->R<PathBuf>{
 fn install_core(dir:&Path,mc:&str)->R<()> {
  safe_component(mc)?;
  if mc=="1.21.4"{
-  return install_core_bytes(dir,mc,include_bytes!("../core/build/libs/venbu-core-1.5.7.jar"),"venbu-core-0.3.0.jar")
+  return install_core_bytes(dir,mc,include_bytes!("../core/build/libs/venbu-core-1.5.8.jar"),"venbu-core-0.3.0.jar")
  }
  let exe=std::env::current_exe()?;let core_dir=crate::updater::core_directory(&exe)?;
  let name=format!("venbu-core-{mc}.jar");
