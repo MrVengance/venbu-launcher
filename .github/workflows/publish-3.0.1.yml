@@ -1,0 +1,109 @@
+name: Publish Venbu 3.0.1
+on:
+  push:
+    branches: ['release/3.0.1']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: publish-venbu-3.0.1
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'MrVengance/venbu-launcher'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: MrVengance/venbu-launcher
+      SOURCE_RUN: '47681778035'
+      SOURCE_SHA: '29cb791f5d507b916f351191e05793939c66a68a'
+      VERSION: '3.0.1'
+    steps:
+      - name: Require exact candidate and successful full CI
+        shell: bash
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 660); do
+            gh run view "$SOURCE_RUN" --repo "$REPO" --json status,conclusion,headSha,headBranch,workflowName,attempt > run.json
+            jq -e --arg sha "$SOURCE_SHA" '.headSha == $sha and .headBranch == "develop/3.0.1" and .workflowName == "Venbu Windows CI"' run.json >/dev/null
+            if [[ $(jq -r .status run.json) == completed ]]; then
+              jq -e '.conclusion == "success"' run.json >/dev/null
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "Candidate CI did not complete successfully in the allotted workflow window." >&2
+          exit 1
+      - name: Retrieve tested artifacts
+        run: |
+          set -euo pipefail
+          gh run download "$SOURCE_RUN" --repo "$REPO" --name venbu-windows-installer --dir staged/installer
+          gh run download "$SOURCE_RUN" --repo "$REPO" --name venbu-release-ready --dir staged/portable
+          gh run download "$SOURCE_RUN" --repo "$REPO" --name venbu-candidate-evidence --dir staged/evidence
+      - name: Verify exact provenance and hashes
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, shutil
+          root = pathlib.Path("staged")
+          evidence = json.loads((root / "evidence/release-manifest.json").read_text(encoding="utf-8-sig"))
+          run = json.loads(pathlib.Path("run.json").read_text())
+          assert evidence["git_commit"] == os.environ["SOURCE_SHA"]
+          assert str(evidence["run_id"]) == os.environ["SOURCE_RUN"]
+          assert str(evidence["run_attempt"]) == str(run["attempt"])
+          assert evidence["channel"] == "candidate"
+          assert evidence["fabric_development_smoke_verified"] is True
+          smoke = json.loads((root / "evidence/runtime-smoke.json").read_text(encoding="utf-8-sig"))
+          expected = {"1.20.6", "1.21", "1.21.1", "1.21.2", "1.21.3", "1.21.4"}
+          assert isinstance(smoke, list) and len(smoke) == len(expected)
+          assert {row["mc"] for row in smoke} == expected
+          for row in smoke:
+              assert row["commit"] == os.environ["SOURCE_SHA"]
+              assert str(row["run_id"]) == os.environ["SOURCE_RUN"] and str(row["attempt"]) == str(run["attempt"])
+              assert all(row[k] is True for k in ("normal", "safe", "manager"))
+          exe = f"Venbu-Setup-{os.environ['VERSION']}-x64.exe"
+          zipname = "venbu-windows-x64.zip"
+          dest = pathlib.Path("verified-release")
+          dest.mkdir()
+          for folder, name in [("installer", exe), ("portable", zipname)]:
+              path = root / folder / name
+              assert path.is_file() and not path.is_symlink()
+              records = [a for a in evidence["artifacts"] if a["name"] == name]
+              assert len(records) == 1
+              digest = hashlib.file_digest(path.open("rb"), "sha256").hexdigest()
+              assert digest == records[0]["sha256"].lower()
+              assert path.stat().st_size == records[0]["bytes"]
+              shutil.copyfile(path, dest / name)
+              # Generate checksums from independently validated files.
+              (dest / (name + ".sha256")).write_text(f"{digest}  {name}\n", encoding="ascii")
+          shutil.copyfile(root / "evidence/release-manifest.json", dest / "release-manifest.json")
+          shutil.copyfile(root / "evidence/runtime-smoke.json", dest / "runtime-smoke.json")
+          PY
+      - name: Publish regular latest release
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          # Never overwrite existing releases or tags.
+          if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite." >&2
+            exit 1
+          fi
+          if gh api "repos/$REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo "Tag already exists; refusing to overwrite." >&2
+            exit 1
+          fi
+          cat > notes.md <<'EOF'
+          ## Venbu 3.0.1 — Microsoft sign-in and session persistence
+
+          - Official Microsoft sign-in in the system browser with authorization code and PKCE; no manual device code.
+          - Optional automatic session renewal and Windows DPAPI encrypted account storage.
+          - Retain remembered accounts across restarts and updates; retry transient renewal failures.
+          - Microsoft can still require reauthentication after revocation or expired consent. Existing sessions without a refresh token need one new sign-in.
+          - Enable the remember-account option before signing in to use automatic renewal.
+
+          All 16 CI jobs passed for source commit 29cb791f5d507b916f351191e05793939c66a68a. Includes encrypted-storage and update persistence tests. The owner confirmed the localhost redirect and public-client setting. Live Microsoft sign-in with a real entitled account remains to be verified; CI does not establish production authentication success. The installer remains unsigned. The previous 3.0.0 release remains available in release history.
+          EOF
+          gh release create "$tag" --repo "$REPO" --target "$SOURCE_SHA" --draft --latest=false --title "Venbu 3.0.0" --notes-file notes.md verified-release/*
+          gh release edit "$tag" --repo "$REPO" --draft=false --prerelease=false --latest
+          gh api "repos/$REPO/releases/latest" | jq -e --arg tag "$tag" '.tag_name == $tag and .draft == false and .prerelease == false'
