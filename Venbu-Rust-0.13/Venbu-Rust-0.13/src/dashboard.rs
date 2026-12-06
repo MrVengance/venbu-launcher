@@ -47,15 +47,13 @@ impl App{
    ui_shell::hero(ui,self,loader,mapped);
   }else{
    // Keep the full artwork on the overview; reserve vertical space for working pages.
-   ui_shell::panel(ui,|ui|{
-    ui.horizontal(|ui|{
-     ui.image((self.grass_art.id(),egui::vec2(48.,48.)));
+   ui.horizontal(|ui|{
+     ui.image((self.grass_art.id(),egui::vec2(36.,36.)));
      ui.vertical(|ui|{
       let title=format!("Minecraft {} · {loader}",self.cfg.mc);
       ui.add(egui::Label::new(RichText::new(&title).size(23.).strong()).truncate()).on_hover_text(title);
       let active=self.cfg.active();ui.add(egui::Label::new(RichText::new(self.cfg.label(&active)).size(13.).color(MUTED)).truncate()).on_hover_text(active.display().to_string());
      });
-    });
    });
   }
   ui.add_space(8.);
@@ -70,28 +68,30 @@ impl App{
  }
  fn overview_page(&mut self,ui:&mut egui::Ui,ctx:&egui::Context){
   let active=self.cfg.active();
+  ui.horizontal(|ui|{
+   ui.label(RichText::new(tr("Profil gry")).size(19.).strong());
+   if self.pending_update.is_some(){ui.colored_label(super::theme::accent(ctx),tr("Dostępna aktualizacja"));}
+  });
   ui_shell::panel(ui,|ui|{
-   ui.horizontal_wrapped(|ui|{ui.heading(tr("Szybkie akcje"));ui.separator();ui.label(if self.game_exit.is_some(){tr("Gra uruchomiona")}else if self.work.is_some()||self.update_busy{tr("Trwa operacja")}else if self.can_play(){tr("Gotowy do gry")}else{tr("Sprawdź konto i stan instancji")});if self.pending_update.is_some(){ui.colored_label(super::theme::accent(ctx),tr("Dostępna aktualizacja"));}});ui.add_space(5.);
-   let available=ui.available_width();let columns=if available<420.{1.}else{2.};let w=((available-ui.spacing().item_spacing.x*(columns-1.))/columns).max(1.);
-   ui.horizontal_wrapped(|ui|{
-    if ui_shell::button(ui,tr("Import z launchera"),6,w,49.,false,self.import_idle()).clicked(){self.dashboard.page=3;}
-    if ui_shell::button(ui,tr("Otwórz folder gry"),5,w,49.,false,true).clicked(){self.status=ui_shell::open_folder(&active).unwrap_or_else(|e|e);}
-    if ui_shell::button(ui,tr("Sprawdź aktualizacje"),4,w,49.,false,self.update_idle()).clicked(){self.tab=4;self.check_updates(ctx);}
-    if ui_shell::button(ui,tr("Przygotuj pliki gry"),usize::MAX,w,49.,false,self.import_idle()&&self.mod_scan.is_none()).clicked(){self.prepare_game_files();}
+   ui.horizontal(|ui|{
+    ui.image((self.grass_art.id(),egui::vec2(44.,44.)));
+    ui.vertical(|ui|{ui.add(egui::Label::new(RichText::new(self.cfg.label(&active)).size(17.).strong()).truncate()).on_hover_text(active.display().to_string());ui.label(RichText::new(&self.cfg.mc).color(MUTED));});
+   });
+   ui.add_space(4.);
+   let w=((ui.available_width()-ui.spacing().item_spacing.x)/2.).max(1.);
+   ui.horizontal(|ui|{
+    if ui_shell::button(ui,tr("Zmień instancję"),1,w,38.,false,true).clicked(){self.dashboard.page=1;}
+    if ui_shell::button(ui,tr("Wersje i konto"),8,w,38.,false,true).clicked(){self.dashboard.page=2;}
    });
   });
-  ui.add_space(12.);
-  ui_shell::panel(ui,|ui|{
-   ui.heading(tr("Profil gry"));
-   ui.horizontal(|ui|{
-    ui.image((self.grass_art.id(),egui::vec2(48.,48.)));
-    ui.vertical(|ui|{ui.add(egui::Label::new(RichText::new(self.cfg.label(&active)).strong()).truncate()).on_hover_text(active.display().to_string());ui.label(&self.cfg.mc);});
-   });
-   let available=ui.available_width();let w=if available<260.{available}else{(available-ui.spacing().item_spacing.x)/2.};
-   ui.horizontal_wrapped(|ui|{
-    if ui_shell::button(ui,tr("Zmień instancję"),1,w,42.,false,true).clicked(){self.dashboard.page=1;}
-    if ui_shell::button(ui,tr("Wersje i konto"),8,w,42.,false,true).clicked(){self.dashboard.page=2;}
-   });
+  ui.add_space(14.);
+  ui.label(RichText::new(tr("Szybkie akcje")).size(19.).strong());ui.add_space(3.);
+  let available=ui.available_width();let columns=if available>=680.{4.}else if available>=350.{2.}else{1.};let w=((available-ui.spacing().item_spacing.x*(columns-1.))/columns).max(1.);
+  ui.horizontal_wrapped(|ui|{
+   if ui_shell::button(ui,tr("Import z launchera"),6,w,42.,false,self.import_idle()).clicked(){self.dashboard.page=3;}
+   if ui_shell::button(ui,tr("Otwórz folder gry"),5,w,42.,false,true).clicked(){self.status=ui_shell::open_folder(&active).unwrap_or_else(|e|e);}
+   if ui_shell::button(ui,tr("Sprawdź aktualizacje"),4,w,42.,false,self.update_idle()).clicked(){self.tab=4;self.check_updates(ctx);}
+   if ui_shell::button(ui,tr("Przygotuj pliki gry"),usize::MAX,w,42.,false,self.import_idle()&&self.mod_scan.is_none()).clicked(){self.prepare_game_files();}
   });
  }
 

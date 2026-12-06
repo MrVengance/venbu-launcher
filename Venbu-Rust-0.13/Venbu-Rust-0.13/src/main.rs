@@ -550,7 +550,7 @@ fn configure_theme(ctx:&egui::Context,theme:u8){
  theme::set_preset_accent(ctx,theme);
  let mut style=(*ctx.style()).clone();
  style.animation_time=0.12;
- style.spacing.item_spacing=egui::vec2(10.,7.);
+ style.spacing.item_spacing=egui::vec2(9.,6.);
  style.text_styles.insert(egui::TextStyle::Body,egui::FontId::proportional(15.));
  style.text_styles.insert(egui::TextStyle::Button,egui::FontId::proportional(14.));
  style.text_styles.insert(egui::TextStyle::Heading,egui::FontId::proportional(23.));
@@ -564,11 +564,11 @@ fn configure_theme(ctx:&egui::Context,theme:u8){
  v.widgets.hovered.fg_stroke.color=egui::Color32::from_rgb(255,244,208);
  v.widgets.active.fg_stroke.color=egui::Color32::from_rgb(255,244,208);
  v.widgets.open.fg_stroke.color=egui::Color32::from_rgb(235,238,244);
- v.panel_fill=egui::Color32::from_rgb(18,20,24);
- v.window_fill=egui::Color32::from_rgb(27,30,35);
- v.extreme_bg_color=egui::Color32::from_rgb(12,13,15);
+ v.panel_fill=egui::Color32::from_rgb(18,19,21);
+ v.window_fill=egui::Color32::from_rgb(25,26,29);
+ v.extreme_bg_color=egui::Color32::from_rgb(13,14,16);
  v.selection.bg_fill=egui::Color32::from_rgb(100,77,0);
- v.widgets.inactive.bg_fill=egui::Color32::from_rgb(34,35,38);v.widgets.inactive.bg_stroke=egui::Stroke::new(1.,egui::Color32::from_rgb(62,64,69));
+ v.widgets.inactive.bg_fill=egui::Color32::from_rgb(31,32,35);v.widgets.inactive.bg_stroke=egui::Stroke::new(1.,egui::Color32::from_rgb(45,47,51));
  v.widgets.inactive.weak_bg_fill=egui::Color32::from_rgb(35,37,41);
  v.widgets.hovered.bg_fill=egui::Color32::from_rgb(47,51,58);
  v.widgets.hovered.weak_bg_fill=egui::Color32::from_rgb(47,51,58);
