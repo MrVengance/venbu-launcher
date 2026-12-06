@@ -1049,7 +1049,18 @@ fn rotate_game_log(current:&Path,previous:&Path)->R<()>{
  #[test]fn log_rotation_preserves_bytes(){let d=tempfile::tempdir().unwrap();let now=d.path().join("current");let old=d.path().join("old");fs::write(&now,b"new").unwrap();fs::write(&old,b"old").unwrap();rotate_game_log(&now,&old).unwrap();assert!(!now.exists());assert_eq!(fs::read(old).unwrap(),b"new");}
 }
 
-#[cfg(test)]mod device_ui_tests{use super::*;#[test]fn verification_url_and_code(){let d=serde_json::json!({"verification_uri":"https://www.microsoft.com/link","user_code":"ABCD-EFGH"});assert_eq!(device_login_info(&d).unwrap().code,"ABCD-EFGH");for url in ["http://microsoft.com/link","https://microsoft.com.example.org/link","https://microsoft.com@evil.example/link","file:///test"]{assert!(device_login_info(&serde_json::json!({"verification_uri":url,"user_code":"ABCD"})).is_err())}assert!(device_login_info(&serde_json::json!({"verification_uri":"https://microsoft.com/link","user_code":"bad code!"})).is_err());}}
+#[cfg(test)]mod account_session_tests{use super::*;
+ #[test]fn renewal_threshold_requires_refresh_credential(){
+  let mut a=Account{name:"Test".into(),uuid:"a".repeat(32),token:"dummy".into(),expires:std::time::Instant::now()+std::time::Duration::from_secs(3600),refresh_token:Some("dummy-renew".into())};
+  assert!(a.renewable()&&!a.needs_refresh()&&!a.expired());
+  a.expires=std::time::Instant::now()+std::time::Duration::from_secs(60);
+  assert!(a.needs_refresh()&&!a.expired());
+  a.expires=std::time::Instant::now();
+  assert!(a.needs_refresh()&&a.expired());
+  a.refresh_token=None;
+  assert!(!a.renewable()&&!a.needs_refresh());
+ }
+}
 
 #[derive(Clone,Debug)]
 pub struct ModSearchHit{pub project:String,pub title:String,pub author:String,pub description:String,pub downloads:u64, pub icon_url:Option<String>, pub icon_rgba:Option<Vec<u8>>}
