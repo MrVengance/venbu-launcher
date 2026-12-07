@@ -1295,7 +1295,7 @@ pub fn rollback_mod(dir:&Path,backup:&Path,mc:&str,loader:&str)->R<String>{
 
 pub(crate) fn share_mod_manifest(dir:&Path,mc:&str,loader:&str)->R<crate::share_mods::Manifest>{
  use crate::share_mods::{Manifest,LockedMod};
- let c=client()?;let rows=crate::mod_library::scan(dir)?;let ordinary=rows.into_iter().filter(|m|m.enabled&&m.error.is_none()&&!crate::mod_library::managed_component(m)).collect::<Vec<_>>();
+ let c=client()?;let rows=crate::mod_library::scan(dir)?;let ordinary=rows.into_iter().filter(|m|m.enabled&&crate::mod_library::is_root_mod(dir,m)&&m.error.is_none()&&!crate::mod_library::managed_component(m)).collect::<Vec<_>>();
  let known=installed_versions(&c,&ordinary)?;let hashes=ordinary.iter().map(|m|file_hash(&m.path)).collect::<R<std::collections::BTreeSet<_>>>()?;
  let mut locked=Vec::new();
  for (project,v) in known.iter().filter(|(_,v)|compatible(v,mc,loader)){

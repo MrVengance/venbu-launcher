@@ -91,3 +91,20 @@ pub fn storage_report(dir:&Path)->Result<String,String>{
  report.push_str("No files deleted. Review old logs and backups manually; keep worlds and active mods.");Ok(report)
 }
 #[cfg(test)]mod storage_tests{use super::*;#[test]fn report_preserves_files(){let d=tempfile::tempdir().unwrap();let p=d.path().join("mods");fs::create_dir(&p).unwrap();fs::write(p.join("a.jar"),b"data").unwrap();assert!(storage_report(d.path()).unwrap().contains("mods: 1 files"));assert_eq!(fs::read(p.join("a.jar")).unwrap(),b"data");}}
+
+pub fn guardian_report(dir:&Path,mc:&str,loader:&str)->Result<String,String>{
+ use std::io::BufRead;
+ let read_key=|path:&Path,prefix:&str|->Option<String>{
+  if !crate::mod_library::plain(path).is_ok_and(|m|m.is_file()){return None}
+  let f=fs::File::open(path).ok()?;let mut line=String::new();std::io::BufReader::new(f.take(256)).read_line(&mut line).ok()?;
+  let key=line.trim_end().strip_prefix(prefix)?;if key.len()!=40||!key.bytes().all(|b|b.is_ascii_hexdigit()){return None}Some(key.to_owned())
+ };
+ let clean=read_key(&dir.join("venbu-last-clean-context.txt"),"");
+ let current=read_key(&dir.join("venbu-game.log"),"VENBU_CONTEXT ");
+ let state=match(clean,current){(Some(a),Some(b)) if a==b=>"Last logged context matches the last normal clean exit.",(Some(_),Some(_))=>"Last logged context differs from the last normal clean exit.",_=>"No verified clean context available."};
+ let mut out=format!("Smart Guardian\nMinecraft {mc} · {loader}\n{state}\nContext marker is advisory, not a restorable backup.\n\n");
+ out.push_str(&inspect(dir).unwrap_or_else(|e|e));out.push_str("\n\n");
+ out.push_str(&crate::mod_library::dependency_report(dir,mc,loader).unwrap_or_else(|e|format!("Mod diagnostics: {e}")));
+ Ok(out)
+}
+#[cfg(test)]mod guardian_report_tests{use super::*;#[test]fn compares_context_without_exporting_it(){let d=tempfile::tempdir().unwrap();fs::create_dir(d.path().join("mods")).unwrap();let key="0123456789012345678901234567890123456789";fs::write(d.path().join("venbu-last-clean-context.txt"),key).unwrap();fs::write(d.path().join("venbu-game.log"),format!("VENBU_CONTEXT {key}\nOutOfMemoryError PRIVATE_TOKEN")).unwrap();let r=guardian_report(d.path(),"1.21.4","fabric").unwrap();assert!(r.contains("matches"));assert!(!r.contains(key));assert!(!r.contains("PRIVATE_TOKEN"));}}

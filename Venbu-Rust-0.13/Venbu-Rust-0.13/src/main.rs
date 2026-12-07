@@ -449,6 +449,7 @@ impl App{
  },3=>{
  ui_shell::panel(ui,|ui|{ui.heading(tr("Diagnostyka"));ui.vertical(|ui|{
  repair_ui::show(self,ui,ctx);
+ if ui.add_enabled(self.import_idle()&&self.mod_scan.is_none(),egui::Button::new(tr("Analiza Smart Guardian"))).clicked(){let dir=self.cfg.active();let mc=self.cfg.mc.clone();let loader=if self.cfg.neo{"neoforge"}else if self.cfg.forge{"forge"}else if self.cfg.quilt{"quilt"}else if self.cfg.fabric{"fabric"}else{"vanilla"};self.operation(ctx,"Smart Guardian…",move||diagnostics::guardian_report(&dir,&mc,loader));}
  if ui.add_enabled(self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none(),egui::Button::new(tr("Sprawdź ostatni log gry")).min_size(egui::vec2(240.,34.))).clicked(){let dir=self.cfg.active();let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status="Analizowanie logu gry…".into();std::thread::spawn(move||{let _=tx.send(Event::Done(diagnostics::inspect(&dir),false));});}
  if ui.add_enabled(self.import_idle()&&self.mod_scan.is_none(),egui::Button::new(tr("Napraw pliki gry")).min_size(egui::vec2(240.,34.))).clicked(){self.prepare_game_files();}
  if self.cfg.active().join("venbu-pending-mods.txt").is_file()&&ui.add_enabled(self.import_idle(),egui::Button::new(tr("Anuluj oczekujące zmiany modów"))).clicked(){let dir=self.cfg.active();self.operation(ctx,"Pending mods…",move||instances::clear_pending_mods(&dir).map_err(|e|e.to_string()));}

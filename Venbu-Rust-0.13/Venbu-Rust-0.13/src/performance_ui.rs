@@ -3,12 +3,12 @@ use super::{App,egui,tr,benchmark,performance,ui_shell};
 use std::{path::PathBuf,sync::mpsc,time::Duration};
 #[derive(Clone,Debug,PartialEq,Eq)]
 struct Context{dir:PathBuf,mc:String,key:String,manual:Option<u32>}
-struct Snapshot{available:u32,total:u32,mods:usize,plan:performance::Plan,report:Result<benchmark::Report,String>}
+struct Snapshot{available:u32,total:u32,mods:usize,plan:performance::Plan,report:Result<benchmark::Report,String>,history:Vec<benchmark::SessionRecord>}
 #[derive(Default)]
 pub struct State{pending:Option<(Context,mpsc::Receiver<Snapshot>)>,snapshot:Option<(Context,Snapshot)>}
 fn capture(c:&Context)->Snapshot{
  let(total,available)=performance::memory();let mods=performance::mod_count(&c.dir);
- Snapshot{available,total,mods,plan:performance::plan(total,available,mods,c.manual,false),report:benchmark::report(&c.dir)}
+ Snapshot{available,total,mods,plan:performance::plan(total,available,mods,c.manual,false),report:benchmark::report(&c.dir),history:benchmark::history_for(&c.dir,&super::base().join("benchmark-history"))}
 }
 fn plot(ui:&mut egui::Ui,label:&str,data:&[(f64,f64)],index:usize){
  let height=130.;let width=ui.available_width().max(1.);
@@ -34,12 +34,13 @@ pub fn show(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context){
  if state.snapshot.as_ref().is_some_and(|(c,_)|c!=&current){state.snapshot=None;}
  let finished=state.pending.as_ref().and_then(|(c,rx)|match rx.try_recv(){Ok(r)=>Some((c.clone(),Some(r))),Err(mpsc::TryRecvError::Disconnected)=>Some((c.clone(),None)),Err(mpsc::TryRecvError::Empty)=>None});
  if let Some((c,result))=finished{state.pending=None;if c==current{state.snapshot=result.map(|s|(c,s));}}
- let mut export=false;
+ let mut export=false;let mut archive=false;
  ui_shell::panel(ui,|ui|{
   ui.horizontal_wrapped(|ui|{
    ui.label(egui::RichText::new(tr("Pomiary wydajności")).strong().size(19.));
    if ui.add_enabled(state.pending.is_none(),egui::Button::new(tr("Analizuj sesję"))).clicked(){let(tx,rx)=mpsc::channel();state.pending=Some((current.clone(),rx));let c=current.clone();let ctx=ctx.clone();state.snapshot=None;std::thread::spawn(move||{let _=tx.send(capture(&c));ctx.request_repaint();});}
    export=ui.add_enabled(idle&&state.snapshot.as_ref().is_some_and(|(_,s)|s.report.is_ok()),egui::Button::new(tr("Eksport CSV"))).clicked();
+   archive=ui.add_enabled(idle&&state.snapshot.as_ref().is_some_and(|(_,s)|s.report.is_ok()),egui::Button::new(tr("Zapisz sesję"))).clicked();
   });
   ui.label(egui::RichText::new(tr("Pomiary pochodzą z ostatniej sesji gry, nie z symulacji.")).color(ui_shell::MUTED));
   if state.pending.is_some(){ui.spinner();ctx.request_repaint_after(Duration::from_millis(150));}
@@ -51,13 +52,16 @@ pub fn show(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context){
     ui.columns(2,|columns|{plot(&mut columns[0],"FPS",&r.current,0);plot(&mut columns[1],"p95 (ms)",&r.current,1);});
     ui.label(egui::RichText::new(tr("Próbki okien")).size(11.).color(ui_shell::MUTED));
     ui.add_space(4.);ui.label(&r.summary);
+    ui.add_space(10.);ui.heading(tr("Historia pomiarów"));
+    if s.history.is_empty(){ui.small(tr("Brak zapisanych sesji dla tego kontekstu."));}else{egui::ScrollArea::vertical().id_salt("benchmark-history").max_height(180.).show(ui,|ui|{egui::Grid::new("benchmark-history-grid").striped(true).show(ui,|ui|{for label in ["FPS","1% low","0.1% low","p95 (ms)","s"]{ui.strong(label);}ui.end_row();for r in &s.history{ui.label(format!("{:.1}",r.fps));ui.label(format!("{:.1}",r.low1));ui.label(format!("{:.1}",r.low01));ui.label(format!("{:.2}",r.p95));ui.label(format!("{:.0}",r.seconds));ui.end_row();}});});}
    },Err(e)=>{ui.label(tr("Brak pomiarów. Uruchom grę i zagraj przed analizą."));ui.small(e);}}
   }
  });
+ if archive{let dir=current.dir.clone();app.operation(ctx,"Archive measurement…",move||benchmark::archive(&dir,&super::base().join("benchmark-history")).map_err(|e|e.to_string()));}
  if export{let dir=current.dir;app.operation(ctx,"CSV…",move||benchmark::analyze(&dir,&super::base().join("benchmarks")).map_err(|e|e.to_string()));}
 }
 
 #[cfg(test)]pub(crate) fn populate_test(app:&mut App){
  let current=Context{dir:app.cfg.active(),mc:app.cfg.mc.clone(),key:app.cfg.key(),manual:if app.cfg.smart_ram{None}else{Some(app.cfg.ram)}};
- app.performance_view.snapshot=Some((current,Snapshot{available:18,total:32,mods:30,plan:performance::plan(32,18,30,None,false),report:Ok(benchmark::Report{current:vec![(120.,8.3),(110.,9.1),(160.,6.25)],previous:vec![(100.,10.)],summary:"Synthetic layout fixture only — not benchmark evidence.".into()})}));
+ app.performance_view.snapshot=Some((current,Snapshot{available:18,total:32,mods:30,plan:performance::plan(32,18,30,None,false),report:Ok(benchmark::Report{current:vec![(120.,8.3),(110.,9.1),(160.,6.25)],previous:vec![(100.,10.)],summary:"Synthetic layout fixture only — not benchmark evidence.".into()}),history:vec![]}));
 }

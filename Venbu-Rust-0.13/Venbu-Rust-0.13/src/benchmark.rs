@@ -92,3 +92,42 @@ pub fn gc_recommendation(path:&Path,key:&str,major:u64,ram:u32,enabled:bool)->bo
 #[cfg(test)]mod context_tests{use super::*;#[test]fn bounded_context(){let d=tempfile::tempdir().unwrap();let p=d.path().join("log");fs::write(&p,"VENBU_CONTEXT 0123456789012345678901234567890123456789\n").unwrap();assert!(context(&p).is_some());fs::write(&p,"VENBU_SAFE_RETRY early_exit=1\n").unwrap();assert!(context(&p).is_none());}}
 
 #[cfg(test)]mod collector_window_tests{use super::*;#[test]fn partial_or_inconsistent_windows_do_not_trigger_gc_learning(){let d=tempfile::tempdir().unwrap();let p=d.path().join("log");let key="test";let line="VENBU_METRICS fps=100 p95_ms=20 low1_fps=50 low01_fps=30 heap_mib=3000 gc_ms=3000 target=100 level=0";fs::write(&p,format!("VENBU_CONTEXT {key}\nVENBU_GC ZGC\n{line} frames=4000 window_ns=40000000000\n{line}\n")).unwrap();assert!(!gc_recommendation(&p,key,21,8,true));fs::write(&p,format!("VENBU_CONTEXT {key}\nVENBU_GC ZGC\n{line} frames=4000 window_ns=1000000\n")).unwrap();assert!(!gc_recommendation(&p,key,21,8,true));}}
+
+#[derive(Clone,Debug,serde::Serialize,serde::Deserialize,PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SessionRecord{pub schema:u8,pub captured:u64,pub context:String,pub digest:String,pub samples:usize,pub seconds:f64,pub fps:f64,pub low1:f64,pub low01:f64,pub p95:f64,pub heap:f64}
+impl SessionRecord{
+ fn valid(&self)->bool{self.schema==1&&self.context.len()==40&&self.context.bytes().all(|b|b.is_ascii_hexdigit())&&self.digest.len()==64&&self.digest.bytes().all(|b|b.is_ascii_hexdigit())&&(1..=MAX_SAMPLES).contains(&self.samples)&&[(self.seconds,200000.),(self.fps,100000.),(self.low1,100000.),(self.low01,100000.),(self.p95,2000.),(self.heap,1048576.)].into_iter().all(|(v,max)|v.is_finite()&&v>=0.&&v<=max)&&self.seconds>0.&&self.fps>0.&&self.p95>0.}
+}
+fn session_record(path:&Path)->R<SessionRecord>{
+ use sha2::{Digest,Sha256};
+ let key=context(path).ok_or("Unknown measurement context")?;
+ let data=load(path)?;
+ if !data.iter().all(|s|s.frames.is_some()&&s.nanos.is_some()){return Err("Session lacks complete timed windows".into())}
+ let seconds=data.iter().filter_map(|s|s.nanos).sum::<f64>()/1e9;
+ if seconds<30.{return Err("Record at least 30 seconds of gameplay".into())}
+ let mut hasher=Sha256::new();hasher.update(key.as_bytes());
+ for s in &data{for n in [s.fps,s.p95,s.low,s.low01,s.heap,s.gc,s.target,s.level,s.frames.unwrap_or(0.),s.nanos.unwrap_or(0.)]{hasher.update(n.to_le_bytes());}}
+ let record=SessionRecord{schema:1,captured:std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs(),context:key,digest:format!("{:x}",hasher.finalize()),samples:data.len(),seconds,fps:session_fps(&data),low1:mean(&data,|s|s.low),low01:mean(&data,|s|s.low01),p95:mean(&data,|s|s.p95),heap:mean(&data,|s|s.heap)};
+ if !record.valid(){return Err("Invalid measurement record".into())}Ok(record)
+}
+pub fn archive(dir:&Path,root:&Path)->R<String>{
+ crate::guardian::ensure_game_stopped(dir)?;
+ let r=session_record(&dir.join("venbu-game.log"))?;
+ fs::create_dir_all(root)?;if !crate::mod_library::plain(root)?.is_dir(){return Err("Invalid history folder".into())}
+ let path=root.join(format!("{}.json",r.digest));
+ if path.exists(){return Ok("This measurement is already archived.".into())}
+ let mut tmp=tempfile::NamedTempFile::new_in(root)?;serde_json::to_writer(&mut tmp,&r)?;tmp.flush()?;tmp.as_file().sync_all()?;tmp.persist_noclobber(path)?;
+ Ok(format!("Archived {:.0} seconds · {:.1} FPS · {:.2} ms p95.",r.seconds,r.fps,r.p95))
+}
+pub fn history(root:&Path,key:Option<&str>)->Vec<SessionRecord>{
+ let Some(key)=key else{return vec![]};if !crate::mod_library::plain(root).is_ok_and(|m|m.is_dir()){return vec![]}
+ let Ok(entries)=fs::read_dir(root)else{return vec![]};let mut rows=Vec::new();
+ for entry in entries.take(4096).flatten(){let p=entry.path();if p.extension().and_then(|x|x.to_str())!=Some("json")||!crate::mod_library::plain(&p).is_ok_and(|m|m.is_file()&&m.len()<=4096){continue}
+  let Ok(f)=fs::File::open(&p)else{continue};let mut b=Vec::new();if f.take(4097).read_to_end(&mut b).is_err()||b.len()>4096{continue}
+  let Ok(r)=serde_json::from_slice::<SessionRecord>(&b)else{continue};if r.valid()&&r.context==key&&p.file_stem().and_then(|x|x.to_str())==Some(r.digest.as_str()){rows.push(r);}
+ }
+ rows.sort_by(|a,b|b.captured.cmp(&a.captured).then_with(||a.digest.cmp(&b.digest)));rows.truncate(20);rows
+}
+pub fn history_for(dir:&Path,root:&Path)->Vec<SessionRecord>{let key=context(&dir.join("venbu-game.log"));history(root,key.as_deref())}
+#[cfg(test)]mod history_tests{use super::*;#[test]fn captures_only_numeric_context_and_deduplicates(){let d=tempfile::tempdir().unwrap();let game=d.path().join("game");let root=d.path().join("history");fs::create_dir(&game).unwrap();let key="0123456789012345678901234567890123456789";let line="VENBU_METRICS fps=100 p95_ms=10 low1_fps=90 low01_fps=80 heap_mib=1000 gc_ms=0 target=100 level=0 frames=300 window_ns=3000000000";fs::write(game.join("venbu-game.log"),format!("VENBU_CONTEXT {key}\nPRIVATE_TOKEN_MARKER\n{}",format!("{line}\n").repeat(10))).unwrap();archive(&game,&root).unwrap();archive(&game,&root).unwrap();let rows=history_for(&game,&root);assert_eq!(rows.len(),1);assert_eq!(rows[0].seconds,30.);assert_eq!(rows[0].fps,100.);assert!(history(&root,Some("other")).is_empty());let raw=fs::read_to_string(fs::read_dir(&root).unwrap().next().unwrap().unwrap().path()).unwrap();assert!(!raw.contains("PRIVATE"));}}

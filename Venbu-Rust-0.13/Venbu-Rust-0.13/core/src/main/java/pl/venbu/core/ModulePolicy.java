@@ -30,7 +30,7 @@ public final class ModulePolicy {
   int lost=chosen&~actual;
   rejected|=lost;chosen&=actual;learned&=~lost;preferred&=~lost;
   if((trial&chosen)==0){trial=0;age=0;}
-  if(!Double.isFinite(fps)||!Double.isFinite(p95)||!Double.isFinite(stutterRate)||fps<=0||p95<=0||stutterRate<0||stutterRate>1)return chosen;
+  if(!Double.isFinite(fps)||!Double.isFinite(p95)||!Double.isFinite(stutterRate)||fps<=0||p95<=0||stutterRate<0||stutterRate>1){if(trial!=0){age=0;trialFps=trialP95=trialStutter=0;}return chosen;}
   if(settling){settling=false;return chosen;}
   if(trial!=0){
    if(++age==1){trialFps=trialP95=trialStutter=0;return chosen;}
@@ -40,7 +40,7 @@ public final class ModulePolicy {
    boolean improved=(meanFps>=baselineFps*1.04&&meanP95<=baselineP95*1.05)
       ||(meanP95<=baselineP95*.90&&meanFps>=baselineFps*.95)
       ||(baselineStutter>=.02&&meanStutter<=baselineStutter*.7&&meanFps>=baselineFps*.95&&meanP95<=baselineP95*1.05);
-   if(!improved){chosen&=~trial;rejected|=trial;learned&=~trial;preferred&=~trial;}else{learned|=trial;}
+   if(!improved){chosen&=~trial;rejected|=trial;learned&=~trial;preferred&=~trial;settling=true;}else{learned|=trial;}
    trial=age=0;
    return chosen;
   }

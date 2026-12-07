@@ -6,6 +6,7 @@ public class ModuleTest {
   if(m!=1||p.trial()!=1)throw new AssertionError("first trial");
   if(p.update(2,m,100,15)!=1)throw new AssertionError("settle");
   p.update(2,m,100,15);if(p.update(2,m,100,15)!=0||p.rejected()!=1)throw new AssertionError("rollback");
+  if(p.update(2,0,100,15)!=0)throw new AssertionError("restore baseline before next trial");
   m=p.update(2,0,100,15);if(m!=2)throw new AssertionError("independent next");
   p.update(2,m,110,14);p.update(2,m,110,14);if(p.update(2,m,110,14)!=2||p.trial()!=0)throw new AssertionError("accept");
   m=p.update(2,2,110,14);if(m!=10||p.trial()!=8)throw new AssertionError("skip chunks");
@@ -27,6 +28,7 @@ public class ModuleTest {
   transition.update(1,0,100,15);
   if(transition.update(2,1,110,14)!=0||transition.trial()!=0)throw new AssertionError("cancel mixed trial");
   if(transition.update(2,0,110,14)==0)throw new AssertionError("resume trial");
+  var invalid=new ModulePolicy(1);invalid.update(1,0,100,15);invalid.update(1,1,120,10);invalid.update(1,1,120,10);invalid.update(1,1,Double.NaN,10);invalid.update(1,1,120,10);if(invalid.learned()!=0)throw new AssertionError("invalid window breaks trial");invalid.update(1,1,120,10);invalid.update(1,1,120,10);if(invalid.learned()!=1)throw new AssertionError("fresh complete trial");
   System.out.println("Module PASS");
  }
 }
