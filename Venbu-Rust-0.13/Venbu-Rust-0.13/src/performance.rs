@@ -100,6 +100,7 @@ impl CoreSettings{
 #[cfg(test)]mod core_config_tests{use super::*;#[test]fn safe_mode_disables_runtime_hooks(){let mut c=CoreSettings::default();c.safe_mode=true;c.profile_render=true;assert_eq!(c.flags(0),["-Dvenbu.metrics=false","-Dvenbu.adaptive=false","-Dvenbu.modules=15","-Dvenbu.profileRender=false","-Dvenbu.smartChunks=false","-Dvenbu.gpuTiming=false","-Dvenbu.experimentalHudCache=false","-Dvenbu.safeMode=true"]);}#[test]fn modules_and_profile(){let mut c=CoreSettings::default();c.modules=0xff;assert_eq!(c.flags(0)[2],"-Dvenbu.modules=15");assert_eq!(c.flags(1)[1],"-Dvenbu.adaptive=false");c.modules=0;assert_eq!(c.flags(0)[1],"-Dvenbu.adaptive=false");}#[test]fn legacy_config_defaults(){let c:CoreSettings=serde_json::from_str("{}").unwrap();assert_eq!(c,CoreSettings::default());}}
 
 pub fn preferred_from_log(path:&Path,key:&str)->u8{
+ if !crate::mod_library::plain(path).is_ok_and(|m|m.is_file()){return 0}
  use std::io::{BufRead,Read,Seek,SeekFrom};
  let Ok(mut f)=fs::File::open(path)else{return 0};
  let mut first=String::new();
@@ -124,15 +125,17 @@ pub fn recommend_zgc(major:u64,ram:u32,cpus:usize,enabled:bool,matched:bool,fram
 
 // Require recent repeated acceptance. The newest window can revoke a previous preference.
 pub fn consensus_from_log(path:&Path,key:&str)->u8{
+ if !crate::mod_library::plain(path).is_ok_and(|m|m.is_file()){return 0}
  use std::io::{BufRead,Read,Seek,SeekFrom};
  let Ok(mut f)=fs::File::open(path)else{return 0};let mut first=String::new();
  if std::io::BufReader::new((&mut f).take(256)).read_line(&mut first).is_err()||first.trim_end()!=format!("VENBU_CONTEXT {key}"){return 0}
  let Ok(meta)=f.metadata()else{return 0};if f.seek(SeekFrom::Start(meta.len().saturating_sub(2*1024*1024))).is_err(){return 0}
  let mut bytes=Vec::new();if f.take(2*1024*1024).read_to_end(&mut bytes).is_err(){return 0}
  let text=String::from_utf8_lossy(&bytes);let mut masks=text.lines().rev().filter_map(|l|l.split_once("VENBU_METRICS ").map(|(_,fields)|fields.split("]]>").next().unwrap_or(fields))).filter_map(|line|line.split_ascii_whitespace().find_map(|field|field.strip_prefix("learned=")?.parse::<u8>().ok().filter(|n|*n<=15))).take(8);
- let Some(latest)=masks.next()else{return 0};let mut counts=[0u8;4];
- for m in masks{for i in 0..4{if m&(1<<i)!=0{counts[i]+=1}}}
- (0..4).fold(0,|mask,i|if latest&(1<<i)!=0&&counts[i]>=2{mask|(1<<i)}else{mask})
+ let Some(latest)=masks.next()else{return 0};
+ // A revocation breaks the streak; older acceptance cannot revive it.
+ let mut streak=latest;for _ in 0..2{let Some(mask)=masks.next()else{return 0};streak&=mask;}
+ streak
 }
 #[cfg(test)]mod consensus_tests{use super::*;#[test]fn repeated_evidence_and_revocation(){let d=tempfile::tempdir().unwrap();let p=d.path().join("log");fs::write(&p,"VENBU_CONTEXT abc\nVENBU_METRICS learned=4\nVENBU_METRICS learned=4\nVENBU_METRICS learned=12\n").unwrap();assert_eq!(consensus_from_log(&p,"abc"),4);assert_eq!(consensus_from_log(&p,"wrong"),0);fs::write(&p,"VENBU_CONTEXT abc\nVENBU_METRICS learned=4\nVENBU_METRICS learned=4\nVENBU_METRICS learned=0\n").unwrap();assert_eq!(consensus_from_log(&p,"abc"),0);}#[test]fn headroom(){assert_eq!(plan(64,12,400,None,false).ram,4);assert_eq!(plan(32,24,180,Some(6),false).ram,6);}}
 
@@ -152,3 +155,5 @@ pub fn normalize_target(target:u16)->u16{if target==0{0}else{target.clamp(30,360
 #[cfg(test)]mod final_worker_tests{use super::*;#[test]fn pressure_and_job_limits(){assert_eq!(launch_workers(28,100,10),8);assert_eq!(launch_workers(28,100,7),4);assert_eq!(launch_workers(28,100,20),12);assert_eq!(launch_workers(2,100,20),1);assert_eq!(launch_workers(28,2,20),2);}}
 
 #[cfg(test)]mod wrapped_learning_tests{use super::*;#[test]fn learns_from_log4j_and_revokes(){let d=tempfile::tempdir().unwrap();let p=d.path().join("log");fs::write(&p,"VENBU_CONTEXT abc\n<log4j:Message><![CDATA[VENBU_METRICS learned=4]]></log4j:Message>\nVENBU_METRICS learned=4\nVENBU_METRICS learned=4\n").unwrap();assert_eq!(consensus_from_log(&p,"abc"),4);fs::write(&p,"VENBU_CONTEXT abc\nVENBU_METRICS learned=4\nVENBU_METRICS learned=4\nVENBU_METRICS learned=0\n").unwrap();assert_eq!(consensus_from_log(&p,"abc"),0);}}
+
+#[cfg(test)]mod recent_learning_tests{use super::*;#[test]fn revocation_requires_fresh_consensus(){let d=tempfile::tempdir().unwrap();let p=d.path().join("log");fs::write(&p,"VENBU_CONTEXT abc\nVENBU_METRICS learned=4\nVENBU_METRICS learned=4\nVENBU_METRICS learned=0\nVENBU_METRICS learned=4\n").unwrap();assert_eq!(consensus_from_log(&p,"abc"),0);fs::write(&p,"VENBU_CONTEXT abc\nVENBU_METRICS learned=0\nVENBU_METRICS learned=4\nVENBU_METRICS learned=4\nVENBU_METRICS learned=4\n").unwrap();assert_eq!(consensus_from_log(&p,"abc"),4);}}

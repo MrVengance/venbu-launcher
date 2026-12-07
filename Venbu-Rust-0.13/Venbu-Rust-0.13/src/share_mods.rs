@@ -5,7 +5,7 @@ use std::{path::Path,fs,io::{Read,Write}};
 #[derive(Clone,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct LockedMod{pub project:String,pub version:String,pub sha1:String}
-#[derive(Serialize,Deserialize)]
+#[derive(Clone,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Manifest{pub schema:u8,pub mc:String,pub loader:String,pub projects:Vec<String>,pub unrecognized:usize,#[serde(default)]pub locked:Vec<LockedMod>}
 fn valid_id(p:&str)->bool{!p.is_empty()&&p.len()<=80&&p.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_')}

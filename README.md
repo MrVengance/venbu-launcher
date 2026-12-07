@@ -65,3 +65,6 @@ Browse Modrinth from the active mod version, install dependencies and update ide
 
 ### 2.4.0 candidate / Core 1.2.0
 Preflight, bounded transfer retry, atomic replacement, optional GC recommendation and sampled GPU command timing, advisory game monitoring, safe partial-download cleanup and privacy-safe support export. Native release validation still required.
+
+## 3.1 consolidated development
+All planned performance, reliability, GUI, sync and ecosystem changes are collected in one development branch and one intended 3.1 release. See [3.1 development scope](docs/3.1-DEVELOPMENT.md). Public 3.0.1 is unchanged.

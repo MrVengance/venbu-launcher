@@ -4,10 +4,11 @@ use std::{fs,io::{Read,Write},path::Path};
 const MAX_PROFILE:u64=16*1024;
 fn default_accent()->[u8;3]{[255,195,22]}
 fn default_background()->[u8;3]{[17,18,20]}
-#[derive(Debug,Serialize,Deserialize)]
+#[derive(Clone,Debug,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Profile{schema:u8,mc:String,loader:String,ram:u32,smart_ram:bool,zgc:bool,profile:usize,apply_profile_on_launch:bool,theme:u8,#[serde(default="default_accent")] theme_accent:[u8;3],#[serde(default="default_background")] theme_background:[u8;3],#[serde(default)] target_fps:u16}
 impl Profile{
+ pub(crate) fn game(&self)->(&str,&str){(&self.mc,&self.loader)}
  pub(crate) fn capture(c:&Config)->Self{Self{schema:1,mc:c.mc.clone(),loader:if c.neo{"neoforge"}else if c.forge{"forge"}else if c.quilt{"quilt"}else if c.fabric{"fabric"}else{"vanilla"}.to_owned(),ram:c.ram,smart_ram:c.smart_ram,zgc:c.zgc,profile:c.profile,apply_profile_on_launch:c.apply_profile_on_launch,theme:c.theme,theme_accent:c.theme_accent,theme_background:c.theme_background,target_fps:c.core.target_fps}}
  pub(crate) fn validate(&self)->Result<(),String>{if self.schema!=1||self.mc.is_empty()||self.mc.len()>80||!self.mc.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'.'|b'-'|b'_'|b'+'))||self.mc=="."||self.mc==".."||!(2..=16).contains(&self.ram)||self.profile>3||self.theme>4||crate::performance::normalize_target(self.target_fps)!=self.target_fps||!matches!(self.loader.as_str(),"vanilla"|"fabric"|"quilt"|"forge"|"neoforge"){return Err("Invalid or unsupported Venbu profile.".into())}Ok(())}
  pub(crate) fn apply(self,c:&mut Config)->Result<(),String>{self.validate()?;c.mc=self.mc;c.fabric=self.loader=="fabric";c.quilt=self.loader=="quilt";c.forge=self.loader=="forge";c.neo=self.loader=="neoforge";c.ram=self.ram;c.smart_ram=self.smart_ram;c.zgc=false;c.profile=self.profile;c.apply_profile_on_launch=false;c.theme=self.theme;c.theme_accent=self.theme_accent;c.theme_background=self.theme_background;c.core.target_fps=0;Ok(())}
