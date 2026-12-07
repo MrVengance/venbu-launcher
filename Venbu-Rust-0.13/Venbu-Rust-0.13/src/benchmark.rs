@@ -37,6 +37,7 @@ pub fn report(dir:&Path)->Result<Report,String>{
  let previous=load(&dir.join("venbu-game.previous.log")).unwrap_or_default();
  let summarize=|d:&[Sample]|format!("{} próbek · {:.1} FPS · 1% low {:.1} · p95 {:.2} ms · heap {:.0} MiB · adaptacja {:.0}%",d.len(),session_fps(d),mean(d,|s|s.low),mean(d,|s|s.p95),mean(d,|s|s.heap),100.*mean(d,|s|if s.level>0.{1.}else{0.}));
  let mut summary=format!("Bieżąca sesja: {}",summarize(&data));
+ if let Some(ms)=preparation_ms(&dir.join("venbu-game.log")){summary.push_str(&format!("\nLauncher preparation (before JVM start): {:.2} s",ms as f64/1000.));}
  if let Some(max)=data.iter().filter_map(|s|s.max_frame).reduce(f64::max){let stutters:u64=data.iter().filter_map(|s|s.stutters).sum();summary.push_str(&format!("\nSkoki > 2× budżet: {stutters} · najdłuższa klatka: {max:.2} ms (z zachowanych okien)"));}
  if let Some(last)=data.iter().rev().find_map(|s|s.modules){let names=[(1,"cząsteczki"),(2,"cienie"),(4,"chunki"),(8,"encje")].into_iter().filter(|(bit,_)|last&bit!=0).map(|(_,name)|name).collect::<Vec<_>>();summary.push_str(&format!("\nOstatnie aktywne moduły: {}",if names.is_empty(){"brak".into()}else{names.join(", ")}));}
  if !previous.is_empty(){let old=session_fps(&previous);let new=session_fps(&data);summary.push_str(&format!("\nPoprzednia sesja: {}",summarize(&previous)));let current_context=context(&dir.join("venbu-game.log"));let comparable=current_context.is_some()&&current_context==context(&dir.join("venbu-game.previous.log"));if old>0.&&comparable{summary.push_str(&format!("\nRóżnica FPS (ten sam kontekst; nie kontrolowany benchmark): {:+.1}%",100.*(new/old-1.)));let p=mean(&previous,|s|s.p95);let q=mean(&data,|s|s.p95);let l=mean(&previous,|s|s.low);let k=mean(&data,|s|s.low);if p>0.&&q>0.{summary.push_str(&format!("\nZmiana średniego p95 okien: {:+.1}% (mniej = lepiej)",100.*(q/p-1.)));}if l>0.&&k>0.{summary.push_str(&format!("\nZmiana średniego 1% low okien: {:+.1}% (więcej = lepiej)",100.*(k/l-1.)));}}else{summary.push_str("\nInny lub nieznany kontekst sesji — pominięto procentową ocenę przyrostu FPS.");}}
@@ -131,3 +132,14 @@ pub fn history(root:&Path,key:Option<&str>)->Vec<SessionRecord>{
 }
 pub fn history_for(dir:&Path,root:&Path)->Vec<SessionRecord>{let key=context(&dir.join("venbu-game.log"));history(root,key.as_deref())}
 #[cfg(test)]mod history_tests{use super::*;#[test]fn captures_only_numeric_context_and_deduplicates(){let d=tempfile::tempdir().unwrap();let game=d.path().join("game");let root=d.path().join("history");fs::create_dir(&game).unwrap();let key="0123456789012345678901234567890123456789";let line="VENBU_METRICS fps=100 p95_ms=10 low1_fps=90 low01_fps=80 heap_mib=1000 gc_ms=0 target=100 level=0 frames=300 window_ns=3000000000";fs::write(game.join("venbu-game.log"),format!("VENBU_CONTEXT {key}\nPRIVATE_TOKEN_MARKER\n{}",format!("{line}\n").repeat(10))).unwrap();archive(&game,&root).unwrap();archive(&game,&root).unwrap();let rows=history_for(&game,&root);assert_eq!(rows.len(),1);assert_eq!(rows[0].seconds,30.);assert_eq!(rows[0].fps,100.);assert!(history(&root,Some("other")).is_empty());let raw=fs::read_to_string(fs::read_dir(&root).unwrap().next().unwrap().unwrap().path()).unwrap();assert!(!raw.contains("PRIVATE"));}}
+
+fn preparation_ms(path:&Path)->Option<u64>{
+ use std::io::BufRead;
+ if !crate::mod_library::plain(path).is_ok_and(|m|m.is_file()){return None}
+ let f=fs::File::open(path).ok()?;let mut lines=std::io::BufReader::new(f.take(1024)).lines();
+ let first=lines.next()?.ok()?;if !first.strip_prefix("VENBU_CONTEXT ").is_some_and(|s|s.len()==40&&s.bytes().all(|b|b.is_ascii_hexdigit())){return None}
+ let second=lines.next()?.ok()?;if !matches!(second.as_str(),"VENBU_GC G1"|"VENBU_GC ZGC"){return None}
+ let third=lines.next()?.ok()?;if third!="VENBU_STARTUP_SAFE_MODE false"{return None}
+ let fourth=lines.next()?.ok()?;let n=fourth.strip_prefix("VENBU_PREPARATION_MS ")?.parse::<u64>().ok()?;(n<=3_600_000).then_some(n)
+}
+#[cfg(test)]mod startup_tests{use super::*;#[test]fn only_normal_header_is_accepted(){let d=tempfile::tempdir().unwrap();let p=d.path().join("log");let h="VENBU_CONTEXT 0123456789012345678901234567890123456789\nVENBU_GC G1\nVENBU_STARTUP_SAFE_MODE false\nVENBU_PREPARATION_MS 1234\n";fs::write(&p,h).unwrap();assert_eq!(preparation_ms(&p),Some(1234));fs::write(&p,h.replace("false","true")).unwrap();assert_eq!(preparation_ms(&p),None);fs::write(&p,h.replace("1234","999999999")).unwrap();assert_eq!(preparation_ms(&p),None);}}

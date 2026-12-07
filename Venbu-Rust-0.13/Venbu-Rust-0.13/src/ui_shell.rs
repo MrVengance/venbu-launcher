@@ -141,8 +141,10 @@ pub fn subnav(ui:&mut egui::Ui,page:&mut usize,labels:&[&str]){
  let width=((ui.available_width()-ui.spacing().item_spacing.x*labels.len().saturating_sub(1) as f32)/labels.len().max(1) as f32).clamp(24.,245.);
  ui.horizontal(|ui|{for (i,label) in labels.iter().enumerate(){
   let(rect,response)=ui.allocate_exact_size(egui::vec2(width,34.),egui::Sense::click());let p=ui.painter_at(rect);let active=*page==i;let accent=crate::theme::accent(ui.ctx());
-  if response.hovered(){p.rect_filled(rect,4.,ui.visuals().window_fill);}
-  if active{p.line_segment([rect.left_bottom()+egui::vec2(8.,-1.),rect.right_bottom()+egui::vec2(-8.,-1.)],egui::Stroke::new(2.,accent));}
+  let hover=if crate::theme::motion(ui.ctx()){ui.ctx().animate_bool_with_time(response.id.with("subnav-hover"),response.hovered(),0.12)}else if response.hovered(){1.}else{0.};
+  if hover>0.{p.rect_filled(rect,4.,ui.visuals().window_fill.gamma_multiply(hover));}
+  let selected=if crate::theme::motion(ui.ctx()){ui.ctx().animate_bool_with_time(response.id.with("subnav-selected"),active,0.14)}else if active{1.}else{0.};
+  if selected>0.{let half=(rect.width()/2.-8.).max(0.)*selected;let center=egui::pos2(rect.center().x,rect.bottom()-1.);p.line_segment([center-egui::vec2(half,0.),center+egui::vec2(half,0.)],egui::Stroke::new(2.,accent.gamma_multiply(selected)));}
   if response.has_focus(){p.rect_stroke(rect.shrink(1.),4.,egui::Stroke::new(1.,accent),egui::StrokeKind::Inside);}
   fit_text(&p,rect.shrink(3.),label,14.,if active{egui::Color32::WHITE}else{MUTED},false);
   response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,true,*label));if response.clicked(){*page=i;}

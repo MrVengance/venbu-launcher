@@ -12,12 +12,13 @@ fn capture(c:&Context)->Snapshot{
 }
 fn plot(ui:&mut egui::Ui,label:&str,data:&[(f64,f64)],index:usize){
  let height=130.;let width=ui.available_width().max(1.);
+ if width<100.{ui.label(label);return}
  let(rect,_)=ui.allocate_exact_size(egui::vec2(width,height),egui::Sense::hover());let p=ui.painter_at(rect);
  p.rect_filled(rect,6.,ui.visuals().extreme_bg_color);
  let r=egui::Rect::from_min_max(rect.left_top()+egui::vec2(54.,27.),rect.right_bottom()-egui::vec2(12.,23.));
  let value=|v:&(f64,f64)|if index==0{v.0}else{v.1};
  let max=data.iter().map(value).filter(|x|x.is_finite()&&*x>=0.).fold(0.,f64::max).max(1.);
- p.text(rect.left_top()+egui::vec2(12.,8.),egui::Align2::LEFT_TOP,label,egui::FontId::proportional(13.),egui::Color32::WHITE);
+ p.text(rect.left_top()+egui::vec2(12.,8.),egui::Align2::LEFT_TOP,label,egui::FontId::proportional(13.),ui.visuals().text_color());
  for n in 0..=2{let y=r.bottom()-r.height()*n as f32/2.;p.line_segment([egui::pos2(r.left(),y),egui::pos2(r.right(),y)],egui::Stroke::new(1.,ui.visuals().widgets.inactive.bg_stroke.color));p.text(egui::pos2(r.left()-6.,y),egui::Align2::RIGHT_CENTER,format!("{:.1}",max*n as f64/2.),egui::FontId::proportional(11.),ui_shell::MUTED);}
  let point=|i:usize,v:f64|egui::pos2(r.left()+r.width()*i as f32/(data.len().saturating_sub(1).max(1) as f32),r.bottom()-r.height()*(v/max).clamp(0.,1.) as f32);
  let stroke=egui::Stroke::new(1.6,if index==0{super::theme::accent(ui.ctx())}else{ui_shell::GREEN});

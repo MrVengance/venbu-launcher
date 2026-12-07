@@ -7,3 +7,5 @@
 
 /* 3.0 development overview: responsive editorial rows rather than a wall of cards. */
 .roadmap-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 36px}.roadmap-grid article{padding:24px 0;border-top:1px solid var(--border)}.roadmap-grid article p{max-width:55ch}.roadmap-grid .tag{margin-bottom:8px}.contact .actions{margin:0;max-width:420px}.release-info .actions{flex-shrink:1}.release-info .btn{white-space:nowrap}a[hidden]{display:none!important}@media(max-width:850px){.roadmap-grid{grid-template-columns:1fr}.contact .actions{max-width:none}.release-info .actions{flex-wrap:wrap}}
+
+.development-notice{margin:0 0 32px;padding:20px 24px;border-left:3px solid var(--gold);background:var(--surface);border-radius:0 8px 8px 0}.development-notice .tag{margin-bottom:5px}.development-notice a{color:var(--gold);text-decoration:underline;text-underline-offset:3px}
