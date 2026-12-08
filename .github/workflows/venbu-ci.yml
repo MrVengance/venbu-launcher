@@ -230,8 +230,17 @@ jobs:
         with:
           name: venbu-dependency-inventory
           path: audit-input
-      - name: Install advisory scanner
-        run: cargo install cargo-audit --locked
+      - name: Restore pinned advisory scanner binary
+        id: audit-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: venbu-audit-binary-v1-${{ runner.os }}-${{ runner.arch }}-0.23.0
+      - name: Install pinned advisory scanner
+        if: steps.audit-cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-audit --version 0.23.0 --locked
+      - name: Verify scanner version
+        run: test "$(cargo audit --version)" = "cargo-audit 0.23.0"
       - name: Audit gate regression tests
         run: python3 packaging/Audit-Windows.py --self-test
       - name: Audit exact resolved Cargo lockfile and Windows build graph
@@ -317,7 +326,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
-      max-parallel: 1
+      max-parallel: 3
       fail-fast: false
       matrix:
         include:

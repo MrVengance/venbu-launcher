@@ -1,0 +1,152 @@
+name: Venbu Development CI
+on:
+  push:
+    branches: ['work/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: venbu-fast-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: pwsh
+    working-directory: Venbu-Rust-0.13/Venbu-Rust-0.13
+
+# Development feedback only. No release-ready artifacts, no promotion.
+jobs:
+  website-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate bilingual static website
+        working-directory: .
+        shell: bash
+        run: |
+          python website/validate.py
+          node website/test-release.cjs
+          python packaging/Runtime-Smoke.py --self-test
+          python packaging/Compare-FPS.py --self-test
+  fast-build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12'
+          cache-read-only: ${{ github.event_name != 'push' || !startsWith(github.ref, 'refs/heads/work/') }}
+      - name: Standalone Java unit tests
+        run: |
+          New-Item -ItemType Directory -Force .ci-java-tests | Out-Null
+          javac -d .ci-java-tests core/src/main/java/pl/venbu/core/FrameController.java core/src/main/java/pl/venbu/core/AdaptivePolicy.java core/src/main/java/pl/venbu/core/AdaptiveGuard.java core/src/main/java/pl/venbu/core/ModulePolicy.java tests/FrameTest.java tests/PolicyTest.java tests/GuardTest.java core/src/main/java/pl/venbu/core/ChunkUploadBudget.java tests/ModuleTest.java tests/ChunkBudgetTest.java core/src/main/java/pl/venbu/core/PerformanceCoordinator.java tests/CoordinatorTest.java core/src/main/java/pl/venbu/core/WorkBudget.java core/src/main/java/pl/venbu/core/LastLookup.java tests/LookupTest.java core/src/main/java/pl/venbu/core/OcclusionManager.java tests/OcclusionTest.java
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          java -cp .ci-java-tests FrameTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          java -cp .ci-java-tests PolicyTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          java -cp .ci-java-tests GuardTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          java -cp .ci-java-tests ModuleTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          java -cp .ci-java-tests ChunkBudgetTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          java -cp .ci-java-tests CoordinatorTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          java -cp .ci-java-tests LookupTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          java -cp .ci-java-tests OcclusionTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          javac -d .ci-java-tests core/src/main/java/pl/venbu/core/PendingMods.java tests/PendingModsTest.java
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          java -cp .ci-java-tests PendingModsTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build Fabric Core
+        run: |
+          gradle -p core clean build --no-daemon --stacktrace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path core/build/libs/venbu-core-1.5.8.jar)) { throw 'Required Core JAR missing' }
+          if (!(Test-Path core/build/libs/venbu-universal-agent.jar)) { throw 'Universal Core JAR missing' }
+      - name: Smoke test universal JVM diagnostics
+        run: |
+          $output = java '-javaagent:core/build/libs/venbu-universal-agent.jar' -version 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0 -or $output -notmatch 'VENBU_UNIVERSAL heap_mib=') { throw 'Universal Core smoke test failed' }
+      - name: Set up Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable
+      - name: Rust toolchain identity
+        id: rust-id
+        run: |
+          $identity = (rustc -Vv | Out-String) + "|" + $env:ImageOS + "|" + $env:ImageVersion
+          $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($identity))).ToLowerInvariant()
+          "key=$digest" >> $env:GITHUB_OUTPUT
+      - name: Restore Cargo downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: venbu-cargo-downloads-v1-${{ runner.os }}-${{ hashFiles('**/Cargo.toml', '**/Cargo.lock') }}
+          restore-keys: |
+            venbu-cargo-downloads-v1-${{ runner.os }}-
+      - uses: actions/download-artifact@v4
+        with:
+          name: venbu-dependency-inventory
+          run-id: 47522337400
+          github-token: ${{ github.token }}
+          path: pinned-resolution
+      - name: Require pinned dependency resolution
+        working-directory: .
+        run: |
+          $path='pinned-resolution/Cargo.lock'
+          if ((Get-FileHash $path -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'b2edb7abbb6181572f5a0a20d20091ad4e9bd1d5658e49b990a144c08ccccd95') { throw 'Pinned lockfile digest mismatch' }
+          $raw=[IO.File]::ReadAllText((Resolve-Path $path))
+          $pattern='(?m)(^name = "venbu-launcher"\r?\nversion = ")2\.9\.23(")'
+          if ([regex]::Matches($raw,$pattern).Count -ne 1) { throw 'Unexpected root package in pinned lockfile' }
+          $raw=[regex]::Replace($raw,$pattern,'${1}3.1.0${2}')
+          [IO.File]::WriteAllText((Join-Path (Get-Location) 'Venbu-Rust-0.13/Venbu-Rust-0.13/Cargo.lock'),$raw,[Text.UTF8Encoding]::new($false))
+
+      - name: Apply targeted serde_json security update
+        working-directory: Venbu-Rust-0.13/Venbu-Rust-0.13
+        run: |
+          cargo update -p serde_json --precise 1.0.157
+          if ($LASTEXITCODE -ne 0) { throw 'Targeted security update failed' }
+          $lock = Get-Content -Raw Cargo.lock
+          if ([regex]::Matches($lock, '(?m)^name = "serde_json"\r?\nversion = "1\.0\.157"\r?$').Count -ne 1 -or [regex]::Matches($lock, '(?m)^name = "serde_json"\r?$').Count -ne 1) { throw 'Expected a single patched serde_json version' }
+
+      - name: Restore Rust dependency build cache
+        id: rust-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            Venbu-Rust-0.13/Venbu-Rust-0.13/target/debug
+          key: venbu-fast-rust-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-id.outputs.key }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
+      - name: Rust unit tests (also compiles and checks all targets)
+        run: cargo test --locked --all-targets
+      - name: Remove workspace outputs before caching dependencies
+        if: success() && steps.rust-cache.outputs.cache-hit != 'true'
+        run: |
+          cargo clean -p venbu-launcher
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Save fast Rust dependency cache
+        if: success() && steps.rust-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: Venbu-Rust-0.13/Venbu-Rust-0.13/target/debug
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}
