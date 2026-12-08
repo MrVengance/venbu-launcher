@@ -38,7 +38,7 @@ pub(super) fn show(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context){
  ui.add_space(8.);
  ui_shell::panel(ui,|ui|{
   ui.heading(super::tr("Motywy"));let old=app.cfg.theme;
-  ui.horizontal_wrapped(|ui|{for (i,label) in ["Venbu Gold","Ocean Blue","Amethyst","Emerald","Własny"].into_iter().enumerate(){ui.selectable_value(&mut app.cfg.theme,i as u8,super::tr(label));}});
+  ui.horizontal_wrapped(|ui|{for (i,label) in ["Venbu Gold","Ocean Blue","Amethyst","Emerald","Własny"].into_iter().enumerate(){let raw=if i==4{app.cfg.theme_accent}else{super::theme::preset_color(i as u8)};let color=egui::Color32::from_rgb(raw[0],raw[1],raw[2]);let selected=app.cfg.theme==i as u8;let r=ui.add(egui::Button::new(egui::RichText::new(format!("● {}",super::tr(label))).color(if selected{super::theme::ink(color)}else{super::theme::readable_accent(raw,ui.visuals().window_fill)})).fill(if selected{color}else{ui.visuals().window_fill}).stroke(egui::Stroke::new(1.,if selected{color}else{super::theme::border(ui)})));if r.clicked(){app.cfg.theme=i as u8;}}});
   let mut changed=old!=app.cfg.theme;if app.cfg.theme==4{ui.horizontal(|ui|{ui.label(super::tr("Akcent"));changed|=ui.color_edit_button_srgb(&mut app.cfg.theme_accent).changed();ui.label(super::tr("Tło"));changed|=ui.color_edit_button_srgb(&mut app.cfg.theme_background).changed();});}if changed{crate::apply_config_theme(ctx,&app.cfg);app.save();ctx.request_repaint();}
   crate::theme::controls(app,ui,ctx);
   ui.label(super::tr("Logo Venbu pozostaje bez zmian. Motyw obejmuje panele, nawigację, przyciski i grafikę startową."));

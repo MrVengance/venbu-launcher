@@ -113,11 +113,11 @@ impl App{
    let(first,end)=ui_shell::page_range(ui,&mut self.folder_page,paths.len(),per.clamp(1,5));
    for p in &paths[first..end]{
     let selected=Config::same_folder(p,&active);let exists=p.is_dir();
-    egui::Frame::new().fill(if selected{Color32::from_rgb(43,38,22)}else{Color32::from_rgb(23,25,30)}).stroke(egui::Stroke::new(1.,if selected{GOLD}else{Color32::from_rgb(48,51,59)})).corner_radius(8).inner_margin(7).show(ui,|ui|{
+    egui::Frame::new().fill(if selected{super::theme::accent_surface(ui)}else{ui.visuals().window_fill}).stroke(egui::Stroke::new(1.,if selected{super::theme::accent(ui.ctx())}else{super::theme::border(ui)})).corner_radius(8).inner_margin(7).show(ui,|ui|{
      ui.horizontal(|ui|{
       ui.image((self.grass_art.id(),egui::vec2(34.,34.)));let label=self.cfg.label(p);let width=(ui.available_width()-330.).max(90.);
-      if ui.add_enabled_ui(idle&&(exists||selected),|ui|ui.add_sized([width,30.],egui::Button::new(RichText::new(label).strong().color(if selected{GOLD}else{Color32::WHITE})).truncate().fill(Color32::TRANSPARENT))).inner.on_hover_text(p.display().to_string()).clicked(){if !selected{self.cfg.set_active(p.clone());self.reset_mods();self.save();}}
-      ui.label(RichText::new(if selected{tr("AKTYWNA")}else if exists{tr("GOTOWA")}else{tr("BRAK FOLDERU")}).size(10.).strong().color(if selected{GOLD}else if exists{GREEN}else{MUTED}));
+      if ui.add_enabled_ui(idle&&(exists||selected),|ui|ui.add_sized([width,30.],egui::Button::new(RichText::new(label).strong().color(if selected{super::theme::accent(ui.ctx())}else{ui.visuals().text_color()})).truncate().fill(Color32::TRANSPARENT))).inner.on_hover_text(p.display().to_string()).clicked(){if !selected{self.cfg.set_active(p.clone());self.reset_mods();self.save();}}
+      ui.label(RichText::new(if selected{tr("AKTYWNA")}else if exists{tr("GOTOWA")}else{tr("BRAK FOLDERU")}).size(10.).strong().color(if selected{super::theme::accent(ui.ctx())}else if exists{GREEN}else{MUTED}));
       if ui.add_enabled(idle,egui::Button::new(tr("Nazwa")).small()).clicked(){self.folder_edit=Some((p.clone(),self.cfg.label(p)));self.folder_remove=None;}
       if ui.add_enabled(exists,egui::Button::new(tr("Folder")).small()).clicked(){self.status=ui_shell::open_folder(p).unwrap_or_else(|e|e);}
       if ui.add_enabled(idle,egui::Button::new(tr("Usuń")).small()).clicked(){self.folder_remove=Some(p.clone());self.folder_edit=None;}
@@ -177,10 +177,10 @@ impl App{
      let (mods,packs,worlds,settings)=(chosen.mods,chosen.packs,chosen.worlds,chosen.settings);
      ui.small(tr("Statystyki wybranej instancji"));
      let (rect,_)=ui.allocate_exact_size(egui::vec2(ui.available_width(),45.),egui::Sense::hover());let p=ui.painter_at(rect);
-     p.rect_filled(rect,egui::CornerRadius::same(8),Color32::from_rgb(32,33,36));
+     p.rect_filled(rect,egui::CornerRadius::same(8),ui.visuals().window_fill);
      let w=rect.width()/4.;
      for(i,(label,value))in [("Mody",mods.to_string()),("Paczki",packs.to_string()),("Światy",worlds.to_string()),("Ustawienia",if settings{tr("Tak").into()}else{"—".into()})].into_iter().enumerate(){
-      let x=rect.left()+w*(i as f32+0.5);if i>0{let a=rect.left()+w*i as f32;p.line_segment([egui::pos2(a,rect.top()+7.),egui::pos2(a,rect.bottom()-7.)],egui::Stroke::new(1.,Color32::from_rgb(60,61,65)));}
+      let x=rect.left()+w*(i as f32+0.5);if i>0{let a=rect.left()+w*i as f32;p.line_segment([egui::pos2(a,rect.top()+7.),egui::pos2(a,rect.bottom()-7.)],egui::Stroke::new(1.,super::theme::border(ui)));}
       p.text(egui::pos2(x,rect.top()+13.),egui::Align2::CENTER_CENTER,value,egui::FontId::proportional(19.),GOLD);
       p.text(egui::pos2(x,rect.bottom()-10.),egui::Align2::CENTER_CENTER,tr(label),egui::FontId::proportional(12.),MUTED);
      }

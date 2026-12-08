@@ -10,6 +10,8 @@ impl Language{
 thread_local!{static CURRENT:std::cell::Cell<Language>=const{std::cell::Cell::new(Language::En)};}
 pub fn set(lang:Language){CURRENT.with(|v|v.set(lang));}
 pub fn tr(key:&str)->&str{let lang=CURRENT.with(|v|v.get());if lang==Language::Pl{return key}let row=match key{
+ "Wyczyść wyszukiwanie"=>["Clear search","Suche löschen","Effacer la recherche","Borrar búsqueda","Cancella ricerca","Limpar pesquisa","Aramayı temizle"],
+
  "Zapisz sesję"=>["Save session","Sitzung speichern","Enregistrer la session","Guardar sesión","Salva sessione","Guardar sessão","Oturumu kaydet"],
  "Historia pomiarów"=>["Measurement history","Messverlauf","Historique des mesures","Historial de mediciones","Cronologia misurazioni","Histórico de medições","Ölçüm geçmişi"],
  "Brak zapisanych sesji dla tego kontekstu."=>["No saved sessions for this context.","Keine gespeicherten Sitzungen für diesen Kontext.","Aucune session enregistrée pour ce contexte.","No hay sesiones guardadas para este contexto.","Nessuna sessione salvata per questo contesto.","Sem sessões guardadas para este contexto.","Bu bağlam için kayıtlı oturum yok."],

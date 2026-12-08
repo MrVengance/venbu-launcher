@@ -57,6 +57,7 @@ pub fn show(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context){
   let ready=state.pending.is_none()&&state.query.len()<=256;
   search=ui.add_enabled(ready,egui::Button::new(tr("Wyszukaj"))).clicked()||(ready&&field.lost_focus()&&ui.input(|i|i.key_pressed(egui::Key::Enter)));
   popular=ui.add_enabled(state.pending.is_none(),egui::Button::new(tr("Popularne mody"))).clicked();
+  if !state.query.is_empty()&&ui.small_button("×").on_hover_text(tr("Wyczyść wyszukiwanie")).clicked(){state.query.clear();}
  });
  if popular{state.query.clear();}
  if search||popular{state.start(context.clone(),state.query.trim().to_owned(),0,ctx);}
@@ -77,13 +78,13 @@ pub fn show(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context){
  egui::ScrollArea::vertical().id_salt("modrinth-results").max_height(height).auto_shrink([false,true]).show(ui,|ui|{
   for row in &state.rows{
    ui.push_id(&row.hit.project,|ui|{
-    egui::Frame::new().fill(ui.visuals().window_fill).corner_radius(6).inner_margin(10).show(ui,|ui|{
-     ui.set_width((ui.available_width()-20.).max(1.));
+    egui::Frame::new().fill(ui.visuals().window_fill).stroke(egui::Stroke::new(1.,super::theme::border(ui))).corner_radius(9).inner_margin(10).show(ui,|ui|{
+     ui.set_width((ui.available_width()-22.).max(1.));
      ui.horizontal(|ui|{
       if let Some(icon)=&row.icon{ui.image((icon.id(),egui::vec2(48.,48.)));}else{let(rect,_)=ui.allocate_exact_size(egui::vec2(48.,48.),egui::Sense::hover());ui.painter().rect_filled(rect,6.,ui.visuals().extreme_bg_color);ui_shell::draw_icon(ui.painter(),rect.center(),1,ui_shell::MUTED,24.);}
       let w=(ui.available_width()-122.).max(80.);
       ui.vertical(|ui|{ui.set_width(w);ui.add(egui::Label::new(egui::RichText::new(&row.hit.title).strong().size(16.)).truncate()).on_hover_text(&row.hit.title);ui.add(egui::Label::new(egui::RichText::new(format!("{} · {}: {}",row.hit.author,tr("Pobrania"),row.hit.downloads)).size(12.).color(ui_shell::MUTED)).truncate());ui.add(egui::Label::new(&row.hit.description).truncate()).on_hover_text(&row.hit.description);});
-      if ui.add_enabled(idle&&state.can_install(&context,&row.hit.project),egui::Button::new(tr("Instaluj")).min_size(egui::vec2(100.,34.))).clicked(){install=Some(row.hit.project.clone());}
+      if ui_shell::button(ui,tr("Instaluj"),usize::MAX,100.,34.,true,idle&&state.can_install(&context,&row.hit.project)).clicked(){install=Some(row.hit.project.clone());}
      });
     });
    });

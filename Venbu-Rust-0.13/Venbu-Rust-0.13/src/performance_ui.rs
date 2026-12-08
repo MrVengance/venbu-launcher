@@ -13,7 +13,7 @@ fn capture(c:&Context)->Snapshot{
 fn plot(ui:&mut egui::Ui,label:&str,data:&[(f64,f64)],index:usize){
  let height=130.;let width=ui.available_width().max(1.);
  if width<100.{ui.label(label);return}
- let(rect,_)=ui.allocate_exact_size(egui::vec2(width,height),egui::Sense::hover());let p=ui.painter_at(rect);
+ let(rect,response)=ui.allocate_exact_size(egui::vec2(width,height),egui::Sense::hover());let p=ui.painter_at(rect);
  p.rect_filled(rect,6.,ui.visuals().extreme_bg_color);
  let r=egui::Rect::from_min_max(rect.left_top()+egui::vec2(54.,27.),rect.right_bottom()-egui::vec2(12.,23.));
  let value=|v:&(f64,f64)|if index==0{v.0}else{v.1};
@@ -27,6 +27,7 @@ fn plot(ui:&mut egui::Ui,label:&str,data:&[(f64,f64)],index:usize){
  }
  p.text(egui::pos2(r.left(),rect.bottom()-6.),egui::Align2::LEFT_BOTTOM,"1",egui::FontId::proportional(11.),ui_shell::MUTED);
  p.text(egui::pos2(r.right(),rect.bottom()-6.),egui::Align2::RIGHT_BOTTOM,format!("{}",data.len()),egui::FontId::proportional(11.),ui_shell::MUTED);
+ if let Some(pos)=response.hover_pos().filter(|pos|r.contains(*pos)){if !data.is_empty(){let i=(((pos.x-r.left())/r.width()).clamp(0.,1.)*(data.len().saturating_sub(1) as f32)).round() as usize;let at=point(i,value(&data[i]));p.with_clip_rect(r).line_segment([egui::pos2(at.x,r.top()),egui::pos2(at.x,r.bottom())],egui::Stroke::new(1.,ui_shell::MUTED));p.circle_filled(at,3.5,stroke.color);response.on_hover_text(format!("#{} · {}: {:.2}",i+1,label,value(&data[i])));}}
 }
 pub fn show(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context){
  let current=Context{dir:app.cfg.active(),mc:app.cfg.mc.clone(),key:app.cfg.key(),manual:if app.cfg.smart_ram{None}else{Some(app.cfg.ram)}};

@@ -33,6 +33,7 @@ mod modpack;
 mod notification;
 mod share_mods;
 mod sync_bundle;
+mod hero_artwork;
 mod mod_catalog;
 mod repair_ui;
 mod performance_ui;
@@ -379,11 +380,11 @@ impl App{
  let active_version=true;
  ui.horizontal(|ui|{
   ui.label(egui::RichText::new(format!("{} / {}",tr("Mody"),&browsing)).size(20.).strong());
-  ui.colored_label(ui_shell::GOLD,tr("Aktualna wersja"));
+  ui.colored_label(theme::accent(ctx),tr("Aktualna wersja"));
  });
   ui.horizontal_wrapped(|ui|{
  ui.label(egui::RichText::new(loader).strong());
- let (on,off)=(view.on,view.off);ui.label(egui::RichText::new(format!("{} {} · {} ON · {} OFF",view.groups.iter().find(|(v,_)|v==&browsing).map(|(_,n)|*n).unwrap_or(0),tr("modów"),on,off)).color(ui_shell::MUTED));
+ let (on,off)=(view.on,view.off);ui.label(egui::RichText::new(format!("{} {}",view.groups.iter().find(|(v,_)|v==&browsing).map(|(_,n)|*n).unwrap_or(0),tr("modów"))).color(ui_shell::MUTED));ui.colored_label(ui_shell::GREEN,format!("{on} {}",tr("Włączone")));ui.label(egui::RichText::new(format!("{off} {}",tr("Wyłączone"))).color(ui_shell::MUTED));
  if self.mod_scan.is_some(){ui.spinner();}
  });
  let matching_sets=self.mod_sets.iter().filter(|p|mod_sets::matches_version(p,&active_dir.join("mods"),&browsing)).count();
@@ -400,7 +401,7 @@ impl App{
  if active_version{if let Some(detected)=view.loader{if detected!=loader&&!(loader=="quilt"&&detected=="fabric"){ui.label(format!("{}: {detected}",tr("Wykryty modloader")));if ui.add_enabled(self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none(),egui::Button::new(format!("{}: {detected}",tr("Użyj wykrytego modloadera")))).clicked(){let dir=self.cfg.active();self.cfg.fabric=detected=="fabric";self.cfg.quilt=detected=="quilt";self.cfg.forge=detected=="forge";self.cfg.neo=detected=="neoforge";self.cfg.set_active(dir);self.save();}}}}
 
  ui.add_space(4.);
- ui.horizontal_wrapped(|ui|{if ui.add_sized([260.,32.],egui::TextEdit::singleline(&mut self.mod_search).hint_text(tr("Szukaj moda…"))).changed(){self.mod_page=0;}for (i,label) in [(0,"Wszystkie"),(1,"Włączone"),(2,"Wyłączone"),(3,"Zestawy"),(4,"Problemy")]{if ui.selectable_label(self.mod_filter==i,tr(label)).clicked(){self.mod_filter=i;self.mod_page=0;}}});
+ ui.horizontal_wrapped(|ui|{if ui.add_sized([ui.available_width().min(280.),32.],egui::TextEdit::singleline(&mut self.mod_search).hint_text(tr("Szukaj moda…"))).changed(){self.mod_page=0;}if !self.mod_search.is_empty()&&ui.small_button("×").on_hover_text(tr("Wyczyść wyszukiwanie")).clicked(){self.mod_search.clear();self.mod_page=0;}for (i,label) in [(0,"Wszystkie"),(1,"Włączone"),(2,"Wyłączone"),(3,"Zestawy"),(4,"Problemy")]{if ui.selectable_label(self.mod_filter==i,tr(label)).clicked(){self.mod_filter=i;self.mod_page=0;}}});
  ui.separator();
  let view=self.library_view(&rows,&active_dir);
  let visible=&view.visible;
@@ -413,10 +414,10 @@ impl App{
  let first=self.mod_page*per_page;let end=(first+per_page).min(visible.len());
  let card_width=(ui.available_width()-ui.spacing().item_spacing.x*(columns-1) as f32)/columns as f32;
  for start in (first..end).step_by(columns){ui.horizontal(|ui|{for i in start..(start+columns).min(end){let row=&rows[visible[i]];ui.push_id(&row.path,|ui|{
- egui::Frame::new().fill(ui.visuals().window_fill).corner_radius(5).inner_margin(5).show(ui,|ui|{ui.set_width((card_width-12.).max(150.));
+ egui::Frame::new().fill(ui.visuals().window_fill).stroke(egui::Stroke::new(1.,theme::border(ui))).corner_radius(8).inner_margin(6).show(ui,|ui|{ui.set_width((card_width-16.).max(150.));
  ui.allocate_ui_with_layout(egui::vec2(ui.available_width(),38.),egui::Layout::left_to_right(egui::Align::Center),|ui|{
  let nested=!mod_library::is_root_mod(&active_dir,row);let compatible=mod_library::supports(row,loader);let color=if row.enabled&&!nested{ui_shell::GREEN}else{ui_shell::MUTED};
- let managed_core=row.ids.contains("venbu_core");let managed=mod_library::managed_component(row);let click=ui.add_enabled(!managed&&active_version&&!nested&&self.import_idle()&&self.mod_scan.is_none()&&self.mod_error.is_none(),egui::Button::new(egui::RichText::new(if managed_core{"CORE"}else if managed{"AUTO"}else if nested{tr("ZESTAW")}else if row.enabled{"ON"}else{"OFF"}).strong().color(if row.enabled&&!nested{egui::Color32::from_rgb(12,12,10)}else{ui_shell::MUTED})).fill(if row.enabled&&!nested{ui_shell::GREEN}else{egui::Color32::from_rgb(42,42,39)}).min_size(egui::vec2(65.,34.))).clicked();
+ let managed_core=row.ids.contains("venbu_core");let managed=mod_library::managed_component(row);let click=ui.add_enabled(!managed&&active_version&&!nested&&self.import_idle()&&self.mod_scan.is_none()&&self.mod_error.is_none(),egui::Button::new(egui::RichText::new(if managed_core{"CORE"}else if managed{"AUTO"}else if nested{tr("ZESTAW")}else if row.enabled{"ON"}else{"OFF"}).strong().color(if row.enabled&&!nested{egui::Color32::from_rgb(12,12,10)}else{ui_shell::MUTED})).fill(if row.enabled&&!nested{ui_shell::GREEN}else{ui.visuals().widgets.inactive.bg_fill}).min_size(egui::vec2(65.,34.))).clicked();
  if click{
  let dir=active_dir.clone();let row=row.clone();let mc=browsing.clone();let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status="Zmienianie stanu moda…".into();
  std::thread::spawn(move||{let r=(||->Result<String,String>{guardian::ensure_game_stopped(&dir).map_err(|e|e.to_string())?;let fresh=mod_library::scan(&dir).map_err(|e|e.to_string())?;let current=fresh.iter().find(|r|r.path==row.path&&r.enabled==row.enabled).ok_or("Lista modów zmieniła się. Odśwież widok.")?;
@@ -545,7 +546,7 @@ fn original_launch_error(status:&str)->String{
 }
 fn create_app(ctx:&egui::Context,cfg:Config,accounts:Vec<engine::Account>,status:String,install_anchor:Option<Result<updater::InstallAnchor,String>>,update_ack:Option<String>)->App{
  let logo=ctx.load_texture("venbu-mark",egui::ColorImage::from_rgba_unmultiplied([96,96],&branding::rgba(96)),egui::TextureOptions::LINEAR);
- let hero_art=ui_shell::artwork(ctx,"venbu-hero",include_str!("hero-art.b64"),image::ImageFormat::Jpeg);
+ let hero_art=hero_artwork::texture(ctx);
  let grass_art=ui_shell::artwork(ctx,"venbu-grass",include_str!("grass-art.b64"),image::ImageFormat::Png);
  let account=accounts.first().cloned();let changelog_open=changelog::should_show(&cfg.last_seen_changelog);App{onboarding:Default::default(),notifications:Default::default(),custom_hero:theme::load_hero(ctx).ok(),changelog_open,changelog_all:false,dashboard:Default::default(),import_result:None,game_exit:None,minimized_for_game:false,settings_page:0,folder_page:0,sets_page:0,status_page:0,install_anchor,update_ack:update_ack.map(|id|(id,std::time::Instant::now())),accounts,login_cancel:None,login_browser:None,next_refresh:std::time::Instant::now(),mod_view:None,mod_context:None,folder_cache:None,folder_edit:None,folder_remove:None,settings_error:None,status_open:false,foreign_repair:None,launch_diagnostic:None,mod_error:None,mod_sets:Vec::new(),mod_search:String::new(),mod_page:0,mod_section:0,mod_filter:0,mod_catalog:Default::default(),repair:Default::default(),performance_view:Default::default(),sync_bundle:Default::default(),mod_scan:None,mod_cache:None,logo,hero_art,grass_art,versions:["1.21.4","1.21.3","1.21.2","1.21.1","1.21","1.20.6"].into_iter().map(|v|(v.into(),"release".into())).collect(),catalog_rx:None,version_query:String::new(),snapshots:false,account,work:None,cfg,tab:0,status,pending_update:None,installed_update:None,update_check_rx:None,update_notice:String::new(),update_auto_pending:false,update_busy:false,rx:None,import_name:None}
 }
@@ -577,6 +578,7 @@ fn configure_theme(ctx:&egui::Context,theme:u8){
  style.text_styles.insert(egui::TextStyle::Body,egui::FontId::proportional(15.));
  style.text_styles.insert(egui::TextStyle::Button,egui::FontId::proportional(14.));
  style.text_styles.insert(egui::TextStyle::Heading,egui::FontId::proportional(23.));
+ style.text_styles.insert(egui::TextStyle::Small,egui::FontId::proportional(12.));
  style.spacing.window_margin=egui::Margin::same(18);
  style.spacing.button_padding=egui::vec2(10.,5.);
  style.spacing.interact_size.y=35.;
@@ -587,9 +589,9 @@ fn configure_theme(ctx:&egui::Context,theme:u8){
  v.widgets.hovered.fg_stroke.color=egui::Color32::from_rgb(255,244,208);
  v.widgets.active.fg_stroke.color=egui::Color32::from_rgb(255,244,208);
  v.widgets.open.fg_stroke.color=egui::Color32::from_rgb(235,238,244);
- v.panel_fill=egui::Color32::from_rgb(18,19,21);
- v.window_fill=egui::Color32::from_rgb(25,26,29);
- v.extreme_bg_color=egui::Color32::from_rgb(13,14,16);
+ v.panel_fill=egui::Color32::from_rgb(17,19,23);
+ v.window_fill=egui::Color32::from_rgb(25,28,34);
+ v.extreme_bg_color=egui::Color32::from_rgb(12,14,18);
  v.selection.bg_fill=egui::Color32::from_rgb(100,77,0);
  v.widgets.inactive.bg_fill=egui::Color32::from_rgb(31,32,35);v.widgets.inactive.bg_stroke=egui::Stroke::new(1.,egui::Color32::from_rgb(45,47,51));
  v.widgets.inactive.weak_bg_fill=egui::Color32::from_rgb(35,37,41);

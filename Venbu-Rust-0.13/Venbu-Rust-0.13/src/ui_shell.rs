@@ -7,8 +7,8 @@ pub const GREEN:egui::Color32=egui::Color32::from_rgb(125,206,141);
 const SURFACE:egui::Color32=egui::Color32::from_rgb(25,26,29);
 const BORDER:egui::Color32=egui::Color32::from_rgb(43,46,52);
 pub fn panel(ui:&mut egui::Ui,body:impl FnOnce(&mut egui::Ui)){
- let width=(ui.available_width()-32.).max(1.);
- egui::Frame::new().fill(ui.visuals().window_fill).corner_radius(8).inner_margin(16).show(ui,|ui|{ui.set_width(width);body(ui);});
+ let width=(ui.available_width()-34.).max(1.);
+ egui::Frame::new().fill(ui.visuals().window_fill).stroke(egui::Stroke::new(1.,crate::theme::border(ui))).corner_radius(9).inner_margin(16).show(ui,|ui|{ui.set_width(width);body(ui);});
 }
 pub fn artwork(ctx:&egui::Context,label:&str,encoded:&str,format:image::ImageFormat)->egui::TextureHandle{
  use base64::Engine;
@@ -36,12 +36,12 @@ pub fn button(ui:&mut egui::Ui,label:&str,icon:usize,width:f32,height:f32,select
  let p=ui.painter_at(rect);
  let accent=crate::theme::accent(ui.ctx());
  let hover=if crate::theme::motion(ui.ctx()){ui.ctx().animate_bool_with_time(response.id.with("venbu-hover"),enabled&&response.hovered(),0.10)}else if enabled&&response.hovered(){1.0}else{0.0};
- let base=if !enabled{egui::Color32::from_rgb(32,33,36)}else if selected{accent}else{ui.visuals().widgets.inactive.bg_fill};
- let target=if !enabled{base}else if selected{accent.gamma_multiply(1.12)}else{ui.visuals().widgets.hovered.bg_fill};
- let mix=|a:u8,b:u8|((a as f32+(b as f32-a as f32)*hover).round())as u8;
- let fill=egui::Color32::from_rgb(mix(base.r(),target.r()),mix(base.g(),target.g()),mix(base.b(),target.b()));
- let ink=if !enabled{MUTED}else if selected{crate::theme::ink(accent)}else{egui::Color32::from_rgb(239,240,243)};
- p.rect_filled(rect,6.,fill);if !selected{p.rect_stroke(rect,6.,egui::Stroke::new(1.,BORDER),egui::StrokeKind::Inside);}
+ let base=if !enabled{crate::theme::blend(ui.visuals().window_fill,ui.visuals().panel_fill,0.6)}else if selected{accent}else{ui.visuals().widgets.inactive.bg_fill};
+ let target=if !enabled{base}else if selected{crate::theme::blend(accent,egui::Color32::WHITE,0.13)}else{ui.visuals().widgets.hovered.bg_fill};
+ let fill=crate::theme::blend(base,target,hover);
+ let fill=if enabled&&response.is_pointer_button_down_on(){crate::theme::blend(fill,egui::Color32::BLACK,0.12)}else{fill};
+ let ink=if !enabled{MUTED}else if selected{crate::theme::ink(fill)}else{ui.visuals().text_color()};
+ p.rect_filled(rect,7.,fill);if !selected{p.rect_stroke(rect,7.,egui::Stroke::new(1.,crate::theme::border(ui)),egui::StrokeKind::Inside);}
  if enabled&&response.has_focus(){p.rect_stroke(rect.shrink(2.),6.,egui::Stroke::new(2.,ink),egui::StrokeKind::Inside);}
  if icon!=usize::MAX&&rect.width()>=55.{draw_icon(&p,egui::pos2(rect.left()+22.,rect.center().y),icon,if selected&&enabled{ink}else{MUTED},16.);}
  let text=egui::Rect::from_min_max(egui::pos2(rect.left()+if icon==usize::MAX||rect.width()<55.{8.}else{38.},rect.top()+2.),rect.right_bottom()-egui::vec2(8.,2.));
@@ -95,7 +95,7 @@ pub fn navigation(app:&mut App,ctx:&egui::Context){
   ui.horizontal(|ui|{
    ui.image((app.logo.id(),egui::vec2(34.,34.)));
    ui.label(egui::RichText::new("VENBU").size(21.).strong().color(egui::Color32::WHITE));
-   ui.add_space(5.);ui.label(egui::RichText::new(concat!("v",env!("CARGO_PKG_VERSION")," · DEV")).size(12.).color(MUTED));
+   ui.add_space(5.);ui.label(egui::RichText::new(concat!("v",env!("CARGO_PKG_VERSION"))).size(12.).color(MUTED));
    if ui.small_button(tr("Co nowego?")).on_hover_text(tr("Historia aktualizacji")).clicked(){app.changelog_open=true;app.changelog_all=true;}
    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
     ui.spacing_mut().item_spacing.x=4.;
@@ -126,8 +126,8 @@ pub fn sidebar(app:&mut App,ctx:&egui::Context){
    let(rect,response)=ui.allocate_exact_size(egui::vec2(ui.available_width(),42.),egui::Sense::click());
    let p=ui.painter_at(rect);let active=app.tab==i;let accent=crate::theme::accent(ctx);let color=if active{egui::Color32::WHITE}else{MUTED};
    let hover=response.hovered()&&!active;let alpha=if crate::theme::motion(ctx){ctx.animate_bool_with_time(response.id.with("nav-hover"),hover,0.10)}else if hover{1.}else{0.};
-   if active{p.rect_filled(rect,6.,ui.visuals().window_fill);p.rect_filled(egui::Rect::from_min_size(rect.left_top()+egui::vec2(0.,8.),egui::vec2(3.,26.)),1.,accent);}
-   else if alpha>0.{p.rect_filled(rect,6.,ui.visuals().widgets.inactive.bg_fill.gamma_multiply(alpha));}
+   if active{p.rect_filled(rect,7.,crate::theme::accent_surface(ui));p.rect_filled(egui::Rect::from_min_size(rect.left_top()+egui::vec2(0.,8.),egui::vec2(3.,26.)),1.,accent);}
+   else if alpha>0.{p.rect_filled(rect,7.,crate::theme::blend(ui.visuals().extreme_bg_color,ui.visuals().widgets.inactive.bg_fill,alpha));}
    if response.has_focus(){p.rect_stroke(rect.shrink(1.),6.,egui::Stroke::new(1.5,accent),egui::StrokeKind::Inside);}
    draw_icon(&p,egui::pos2(rect.left()+22.,rect.center().y),i,if active{accent}else{color},18.);
    fit_text(&p,egui::Rect::from_min_max(egui::pos2(rect.left()+43.,rect.top()),rect.right_bottom()-egui::vec2(8.,0.)),name,15.,color,true);
@@ -142,12 +142,12 @@ pub fn subnav(ui:&mut egui::Ui,page:&mut usize,labels:&[&str]){
  ui.horizontal(|ui|{for (i,label) in labels.iter().enumerate(){
   let(rect,response)=ui.allocate_exact_size(egui::vec2(width,34.),egui::Sense::click());let p=ui.painter_at(rect);let active=*page==i;let accent=crate::theme::accent(ui.ctx());
   let hover=if crate::theme::motion(ui.ctx()){ui.ctx().animate_bool_with_time(response.id.with("subnav-hover"),response.hovered(),0.12)}else if response.hovered(){1.}else{0.};
-  if hover>0.{p.rect_filled(rect,4.,ui.visuals().window_fill.gamma_multiply(hover));}
+  if hover>0.{p.rect_filled(rect,5.,crate::theme::blend(ui.visuals().panel_fill,ui.visuals().window_fill,hover));}
   let selected=if crate::theme::motion(ui.ctx()){ui.ctx().animate_bool_with_time(response.id.with("subnav-selected"),active,0.14)}else if active{1.}else{0.};
   if selected>0.{let half=(rect.width()/2.-8.).max(0.)*selected;let center=egui::pos2(rect.center().x,rect.bottom()-1.);p.line_segment([center-egui::vec2(half,0.),center+egui::vec2(half,0.)],egui::Stroke::new(2.,accent.gamma_multiply(selected)));}
   if response.has_focus(){p.rect_stroke(rect.shrink(1.),4.,egui::Stroke::new(1.,accent),egui::StrokeKind::Inside);}
   fit_text(&p,rect.shrink(3.),label,14.,if active{egui::Color32::WHITE}else{MUTED},false);
-  response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,true,*label));if response.clicked(){*page=i;}
+  response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,true,*label));let response=response.on_hover_text(*label);if response.clicked(){*page=i;}
  }});ui.separator();ui.add_space(9.);
 }
 pub fn page_range(ui:&mut egui::Ui,page:&mut usize,len:usize,per:usize)->(usize,usize){
@@ -157,7 +157,7 @@ pub fn page_range(ui:&mut egui::Ui,page:&mut usize,len:usize,per:usize)->(usize,
 }
 pub fn status(app:&mut App,ctx:&egui::Context){
  egui::TopBottomPanel::bottom("status").frame(egui::Frame::new().fill(ctx.style().visuals.window_fill).inner_margin(10)).show(ctx,|ui|{ui.horizontal(|ui|{
- let busy=app.work.is_some()||app.rx.is_some()||app.mod_scan.is_some()||app.update_check_rx.is_some()||app.catalog_rx.is_some()||app.update_busy;if busy{ui.spinner();}ui.label(egui::RichText::new(if busy{tr("W TOKU")}else{tr("STATUS")}).size(11.).strong().color(if busy{GOLD}else{MUTED}));
+ let busy=app.work.is_some()||app.rx.is_some()||app.mod_scan.is_some()||app.update_check_rx.is_some()||app.catalog_rx.is_some()||app.update_busy;if busy{ui.spinner();}else{let (r,_)=ui.allocate_exact_size(egui::vec2(10.,10.),egui::Sense::hover());ui.painter().circle_filled(r.center(),3.,if app.status.is_empty(){GREEN}else{MUTED});}ui.label(egui::RichText::new(if busy{tr("W TOKU")}else{tr("STATUS")}).size(11.).strong().color(if busy{crate::theme::accent(ctx)}else{MUTED}));
  if let Some((done,total))=app.status.strip_prefix("VENBU_ASSETS ").and_then(|s|s.split_once('/')).and_then(|(a,b)|Some((a.parse::<u64>().ok()?,b.parse::<u64>().ok()?))){if total>0{ui.add(egui::ProgressBar::new((done.min(total) as f32/total as f32).clamp(0.,1.)).desired_width(ui.available_width().min(200.)).show_percentage());ui.label(format!("{} / {total} · {}",done.min(total),tr("Zasoby gry")));}}else{
  let summary=if app.status.is_empty(){tr("Gotowy").to_owned()}else{tr(app.status.lines().next().unwrap_or("")).chars().take(160).collect()};
  if !app.status.is_empty()&&ui.small_button(tr("Szczegóły")).clicked(){app.status_open=true;}
@@ -211,14 +211,17 @@ pub fn hero(ui:&mut egui::Ui,app:&App,loader:&str,mapped:bool){
  let landscape=egui::Rect::from_min_max(egui::pos2(split,rect.top()),rect.right_bottom());
  if landscape.width()>50.{let texture=app.custom_hero.as_ref().unwrap_or(&app.hero_art);let size=texture.size();let aspect=size[0] as f32/size[1].max(1) as f32;let v=landscape.width()/landscape.height()/aspect;
  let uv=if v<=1.{egui::Rect::from_min_max(egui::pos2((1.-v)*0.5,0.),egui::pos2((1.+v)*0.5,1.))}else{egui::Rect::from_min_max(egui::pos2(0.,(1.-1./v)*0.5),egui::pos2(1.,(1.+1./v)*0.5))};
- p.with_clip_rect(landscape).image(texture.id(),landscape,uv,egui::Color32::WHITE);}
+ p.with_clip_rect(landscape).image(texture.id(),landscape,uv,egui::Color32::WHITE);
+  // Fade into the existing text region; no animation, downloads or per-frame texture decoding.
+  for i in 0..24{let x=landscape.left()+i as f32*2.;let a=((1.-i as f32/24.).powi(2)*245.) as u8;let c=ui.visuals().window_fill;let fade=egui::Color32::from_rgba_unmultiplied(c.r(),c.g(),c.b(),a);p.with_clip_rect(landscape).rect_filled(egui::Rect::from_min_size(egui::pos2(x,rect.top()),egui::vec2(2.2,rect.height())),0.,fade);}
+ }
  let x=rect.left()+24.;let right=(split-20.).max(x+1.);let region=|y:f32,h:f32|egui::Rect::from_min_max(egui::pos2(x,rect.top()+y),egui::pos2(right,rect.top()+y+h));
  let accent=crate::theme::accent(ui.ctx());p.rect_filled(egui::Rect::from_min_size(egui::pos2(x,rect.top()+24.),egui::vec2(34.,3.)),0.,accent);
  fit_text(&p,region(36.,20.),"MINECRAFT / JAVA EDITION",12.,MUTED,true);
- fit_text(&p,region(60.,54.),&format!("Minecraft {}",app.cfg.mc),36.,egui::Color32::WHITE,true);
+ fit_text(&p,region(60.,54.),&format!("Minecraft {}",app.cfg.mc),38.,ui.visuals().text_color(),true);
  fit_text(&p,region(116.,27.),&format!("{loader}  ·  {}",if mapped{"Venbu Core"}else{"Universal Core"}),15.,egui::Color32::WHITE,true);
  let (state,color)=if app.game_exit.is_some(){(tr("Gra uruchomiona"),GREEN)}else if app.can_play(){(tr("Gotowy do gry"),GREEN)}else{(tr("Sprawdź konto i stan instancji"),MUTED)};
- fit_text(&p,region(162.,26.),state,14.,color,true);
+ p.circle_filled(egui::pos2(x+4.,rect.top()+175.),3.5,color);fit_text(&p,egui::Rect::from_min_max(region(162.,26.).min+egui::vec2(14.,0.),region(162.,26.).max),state,14.,color,true);
 }
 pub fn open_folder(path:&std::path::Path)->Result<String,String>{
  std::fs::create_dir_all(path).map_err(|e|e.to_string())?;
