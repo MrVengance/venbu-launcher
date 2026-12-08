@@ -12,7 +12,7 @@ fn capture(c:&Context)->Snapshot{
 }
 fn plot(ui:&mut egui::Ui,label:&str,data:&[(f64,f64)],index:usize){
  let height=130.;let width=ui.available_width().max(1.);
- if width<100.{ui.label(label);return}
+ if width<110.{ui.label(label);return}
  let(rect,response)=ui.allocate_exact_size(egui::vec2(width,height),egui::Sense::hover());let p=ui.painter_at(rect);
  p.rect_filled(rect,6.,ui.visuals().extreme_bg_color);
  let r=egui::Rect::from_min_max(rect.left_top()+egui::vec2(54.,27.),rect.right_bottom()-egui::vec2(12.,23.));

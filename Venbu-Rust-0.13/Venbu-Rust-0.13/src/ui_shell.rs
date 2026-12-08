@@ -132,7 +132,7 @@ pub fn sidebar(app:&mut App,ctx:&egui::Context){
    draw_icon(&p,egui::pos2(rect.left()+22.,rect.center().y),i,if active{accent}else{color},18.);
    fit_text(&p,egui::Rect::from_min_max(egui::pos2(rect.left()+43.,rect.top()),rect.right_bottom()-egui::vec2(8.,0.)),name,15.,color,true);
    response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,true,*name));
-   if response.clicked(){app.tab=i;}ui.add_space(2.);
+   let response=response.on_hover_text(*name);if response.clicked(){app.tab=i;}ui.add_space(2.);
   }
   ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT),|ui|{ui.label(egui::RichText::new("Minecraft: Java Edition").size(11.).color(MUTED));ui.label(egui::RichText::new("Venbu Launcher").size(13.).strong());ui.separator();});
  });
@@ -215,7 +215,7 @@ pub fn hero(ui:&mut egui::Ui,app:&App,loader:&str,mapped:bool){
   // Fade into the existing text region; no animation, downloads or per-frame texture decoding.
   for i in 0..24{let x=landscape.left()+i as f32*2.;let a=((1.-i as f32/24.).powi(2)*245.) as u8;let c=ui.visuals().window_fill;let fade=egui::Color32::from_rgba_unmultiplied(c.r(),c.g(),c.b(),a);p.with_clip_rect(landscape).rect_filled(egui::Rect::from_min_size(egui::pos2(x,rect.top()),egui::vec2(2.2,rect.height())),0.,fade);}
  }
- let x=rect.left()+24.;let right=(split-20.).max(x+1.);let region=|y:f32,h:f32|egui::Rect::from_min_max(egui::pos2(x,rect.top()+y),egui::pos2(right,rect.top()+y+h));
+ let x=rect.left()+24.;let right=(split-20.).max(x+16.);let region=|y:f32,h:f32|egui::Rect::from_min_max(egui::pos2(x,rect.top()+y),egui::pos2(right,rect.top()+y+h));
  let accent=crate::theme::accent(ui.ctx());p.rect_filled(egui::Rect::from_min_size(egui::pos2(x,rect.top()+24.),egui::vec2(34.,3.)),0.,accent);
  fit_text(&p,region(36.,20.),"MINECRAFT / JAVA EDITION",12.,MUTED,true);
  fit_text(&p,region(60.,54.),&format!("Minecraft {}",app.cfg.mc),38.,ui.visuals().text_color(),true);

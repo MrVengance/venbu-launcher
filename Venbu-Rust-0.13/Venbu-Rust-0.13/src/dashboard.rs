@@ -225,13 +225,25 @@ impl App{
   app.folder_cache=Some((Instant::now(),vec![instance.clone(),dir.path().join("very-long-example-import-folder-name")]));
   app.dashboard.result=Some(discovery::Discovery{candidates:vec![discovery::Candidate{source:instance.clone(),mods:12,packs:2,worlds:1,settings:true},discovery::Candidate{source:dir.path().join("very-long-example-import-folder-name"),mods:2,packs:0,worlds:0,settings:false}],limited:false});
   app.dashboard.selected_launcher=Some(discovery::Launcher::Ogulniega);
-  app.mod_context=Some(instance.clone());app.mod_cache=Some((instance,Instant::now(),std::sync::Arc::new(vec![])));
+  {
+   use std::io::Write;
+   for i in 0..24{
+    let name=format!("example-extremely-long-mod-filename-{i}-fabric-minecraft-1.21.4.jar{}",if i%3==0{".disabled"}else{""});
+    let mut z=zip::ZipWriter::new(std::fs::File::create(instance.join("mods").join(name)).unwrap());
+    z.start_file("fabric.mod.json",zip::write::SimpleFileOptions::default()).unwrap();
+    z.write_all(&serde_json::to_vec(&serde_json::json!({"id":format!("example_long_mod_identifier_{i}"),"version":"1.0","depends":{"minecraft":"1.21.4"}})).unwrap()).unwrap();z.finish().unwrap();
+   }
+   let rows=super::super::mod_library::scan(&instance).unwrap();
+   assert_eq!(rows.len(),24);
+   app.mod_context=Some(instance.clone());app.mod_cache=Some((instance,Instant::now(),std::sync::Arc::new(rows)));
+  }
   super::super::mod_catalog::populate_test(&mut app);
   super::super::performance_ui::populate_test(&mut app);
   super::super::repair_ui::populate_test(&mut app);
-  for(width,height)in [(1480.,900.),(1580.,960.),(1920.,1080.),(2560.,1440.)]{
+  for(width,height,theme,language)in [(1480.,900.,0,super::super::i18n::Language::Pl),(1580.,960.,1,super::super::i18n::Language::En),(1920.,1080.,2,super::super::i18n::Language::De),(2560.,1440.,3,super::super::i18n::Language::Pl),(1480.,900.,4,super::super::i18n::Language::Pl)]{
+   app.cfg.theme=theme;app.cfg.language=language;app.cfg.reduce_motion=theme==4;app.cfg.theme_accent=[10,20,30];app.cfg.theme_background=[34,28,44];super::super::apply_config_theme(&ctx,&app.cfg);
    for(tab,sub,merge)in [(0,0,false),(0,1,false),(0,2,false),(0,3,false),(0,3,true),(1,0,false),(1,1,false),(2,0,false),(2,1,false),(2,2,false),(2,3,false),(3,0,false),(4,0,false)]{
-    app.tab=tab;app.dashboard.page=sub;app.settings_page=sub;app.mod_section=if tab==1{sub}else{0};app.dashboard.excluded_sources.clear();if merge{app.dashboard.excluded_sources.insert(1);}
+    app.tab=tab;app.dashboard.page=sub;app.settings_page=sub;app.mod_page=0;app.mod_section=if tab==1{sub}else{0};app.dashboard.excluded_sources.clear();if merge{app.dashboard.excluded_sources.insert(1);}
     let input=egui::RawInput{screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(width,height))),..Default::default()};
     let output=ctx.run(input,|ctx|{
      super::super::i18n::set(app.cfg.language);
@@ -245,7 +257,7 @@ impl App{
      });
     });
     assert!(!output.shapes.is_empty(),"tab {tab}/{sub}");
-    assert!(ctx.style().visuals.dark_mode);
+    assert!(ctx.style().visuals.dark_mode);assert_eq!(super::super::theme::motion(&ctx),!app.cfg.reduce_motion);
    }
   }
  }
