@@ -240,7 +240,10 @@ jobs:
         if: steps.audit-cache.outputs.cache-hit != 'true'
         run: cargo install cargo-audit --version 0.23.0 --locked
       - name: Verify scanner version
-        run: test "$(cargo audit --version)" = "cargo-audit 0.23.0"
+        run: |
+          version="$(cargo audit --version)"
+          printf 'Scanner reports: %s\n' "$version"
+          [[ "$version" =~ ^(cargo[-[:space:]])?audit[[:space:]]+0\.23\.0$ ]]
       - name: Audit gate regression tests
         run: python3 packaging/Audit-Windows.py --self-test
       - name: Audit exact resolved Cargo lockfile and Windows build graph
@@ -360,7 +363,12 @@ jobs:
           gradle-version: '8.12'
           cache-read-only: ${{ github.event_name != 'push' || !(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/develop/')) }}
       - name: Install software-rendered test display
-        run: sudo apt-get update && sudo apt-get install -y xvfb xauth xdotool libgl1-mesa-dri libglx-mesa0 libopenal1 openbox libflite1
+        run: |
+          packages=(xvfb xauth xdotool libgl1-mesa-dri libglx-mesa0 libopenal1 openbox libflite1)
+          if ! sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 install -y --no-install-recommends "${packages[@]}"; then
+            sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 update
+            sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 install -y --no-install-recommends "${packages[@]}"
+          fi
       - name: Test actual Fabric development client startup and mod-manager screen
         run: xvfb-run -a -s "-screen 0 1280x720x24" bash -c 'openbox >/tmp/venbu-openbox.log 2>&1 & wm=$!; trap "kill $wm 2>/dev/null || true" EXIT; sleep 2; python3 packaging/Runtime-Smoke.py'
       - uses: actions/upload-artifact@v4
