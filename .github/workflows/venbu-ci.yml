@@ -243,7 +243,7 @@ jobs:
         run: |
           version="$(cargo audit --version)"
           printf 'Scanner reports: %s\n' "$version"
-          [[ "$version" =~ ^(cargo[-[:space:]])?audit[[:space:]]+0\.23\.0$ ]]
+          [[ "$version" =~ ^(cargo-audit-audit|cargo-audit|cargo[[:space:]]audit|audit)[[:space:]]+0\.23\.0$ ]]
       - name: Audit gate regression tests
         run: python3 packaging/Audit-Windows.py --self-test
       - name: Audit exact resolved Cargo lockfile and Windows build graph

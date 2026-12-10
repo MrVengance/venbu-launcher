@@ -1,36 +1,49 @@
-// Prevent two launcher processes racing on shared settings/runtime files.
+// Single owner of shared files plus a local activation signal.
 #[cfg(windows)]
 mod platform{
  use std::ffi::c_void;
  #[link(name="kernel32")]
  extern "system"{
   fn CreateMutexW(attributes:*mut c_void,initial_owner:i32,name:*const u16)->*mut c_void;
+  fn CreateEventW(attributes:*mut c_void,manual_reset:i32,initial_state:i32,name:*const u16)->*mut c_void;
+  fn SetEvent(event:*mut c_void)->i32;
   fn WaitForSingleObject(handle:*mut c_void,millis:u32)->u32;
   fn ReleaseMutex(handle:*mut c_void)->i32;
   fn CloseHandle(handle:*mut c_void)->i32;
  }
  #[link(name="user32")]
  extern "system"{fn MessageBoxW(hwnd:*mut c_void,text:*const u16,caption:*const u16,kind:u32)->i32;}
- pub struct Guard(*mut c_void);
- impl Drop for Guard{fn drop(&mut self){unsafe{ReleaseMutex(self.0);CloseHandle(self.0);}}}
+ pub struct Guard{mutex:*mut c_void,event:*mut c_void}
+ impl Drop for Guard{fn drop(&mut self){unsafe{ReleaseMutex(self.mutex);CloseHandle(self.mutex);if !self.event.is_null(){CloseHandle(self.event);}}}}
  fn wide(s:&str)->Vec<u16>{s.encode_utf16().chain(Some(0)).collect()}
- fn acquire_with_timeout(millis:u32,notify:bool)->Option<Guard>{
+ fn activation_event()->*mut c_void{let name=wide("Local\\VenbuLauncher-Activate-v1");unsafe{CreateEventW(std::ptr::null_mut(),0,0,name.as_ptr())}}
+ fn acquire_impl(millis:u32,activate:bool)->Option<Guard>{
   let name=wide("Local\\VenbuLauncher-SharedState-v1");
+  let event=if activate{activation_event()}else{std::ptr::null_mut()};
   let handle=unsafe{CreateMutexW(std::ptr::null_mut(),0,name.as_ptr())};
   if !handle.is_null(){let status=unsafe{WaitForSingleObject(handle,millis)};
-   if status==0||status==0x80{return Some(Guard(handle))}
+   if status==0||status==0x80{return Some(Guard{mutex:handle,event})}
    unsafe{CloseHandle(handle);}
-  }
-  if !notify{return None}
-  let msg=wide("Venbu jest już uruchomiony lub nie udało się uzyskać blokady. Zamknij poprzednią instancję.");let title=wide("Venbu Launcher");
-  unsafe{MessageBoxW(std::ptr::null_mut(),msg.as_ptr(),title.as_ptr(),0x40);}
+   if activate&&status==258&&!event.is_null(){
+    let signaled=unsafe{SetEvent(event)!=0};unsafe{CloseHandle(event);}
+    if signaled{return None}
+   }else if !event.is_null(){unsafe{CloseHandle(event);}}
+  }else if !event.is_null(){unsafe{CloseHandle(event);}}
+  if activate{let msg=wide("Nie można uzyskać blokady Venbu.");let title=wide("Venbu Launcher");unsafe{MessageBoxW(std::ptr::null_mut(),msg.as_ptr(),title.as_ptr(),0x40);}}
   None
  }
- pub fn acquire()->Option<Guard>{acquire_with_timeout(4000,true)}
- // The supervisor must allow slow settings flushes and UI shutdown without blocking on a message box.
- pub fn acquire_for_handover()->Option<Guard>{acquire_with_timeout(30000,false)}
+ pub fn acquire()->Option<Guard>{acquire_impl(0,true)}
+ pub fn acquire_for_handover()->Option<Guard>{acquire_impl(30000,false)}
+ pub fn listen(ctx:eframe::egui::Context,sessions:crate::sessions::Group){
+  std::thread::spawn(move||{
+   let event=activation_event();if event.is_null(){return}
+   loop{if unsafe{WaitForSingleObject(event,u32::MAX)}!=0{break}sessions.show(&ctx);}
+   unsafe{CloseHandle(event);}
+  });
+ }
+ #[cfg(test)]mod tests{use super::*;#[test]fn named_activation_event_is_shared_and_auto_resets(){let name=wide(&format!("Local\\VenbuActivationTest-{}",std::process::id()));unsafe{let a=CreateEventW(std::ptr::null_mut(),0,0,name.as_ptr());let b=CreateEventW(std::ptr::null_mut(),0,0,name.as_ptr());assert!(!a.is_null()&&!b.is_null());assert_ne!(SetEvent(a),0);assert_eq!(WaitForSingleObject(b,1000),0);assert_eq!(WaitForSingleObject(a,0),258);CloseHandle(a);CloseHandle(b);}}}
 }
-#[cfg(windows)]pub use platform::{acquire,acquire_for_handover};
+#[cfg(windows)]pub use platform::{acquire,acquire_for_handover,listen};
 #[cfg(not(windows))]pub fn acquire()->Option<()>{Some(())}
-
 #[cfg(not(windows))]pub fn acquire_for_handover()->Option<()>{Some(())}
+#[cfg(not(windows))]pub fn listen(_:eframe::egui::Context,_:crate::sessions::Group){}

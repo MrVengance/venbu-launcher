@@ -88,7 +88,7 @@ fn snapshot_copy(src:&Path,dst:&Path,depth:u8,files:&mut usize,bytes:&mut u64)->
   if *files>=SNAPSHOT_FILES||m.len()>SNAPSHOT_MAX.saturating_sub(*bytes){return Err(invalid("Przekroczono limit kopii (8 GiB / 100 000 plików)"))}
   let mut input=fs::File::open(src)?;let mut output=fs::OpenOptions::new().write(true).create_new(true).open(dst)?;
   let limit=SNAPSHOT_MAX.saturating_sub(*bytes);let n=io::copy(&mut std::io::Read::take(&mut input,limit+1),&mut output)?;
-  if n!=m.len()||n>limit{return Err(invalid("Plik zmienił się podczas kopiowania"))}
+  if n!=m.len()||n>limit||safe(src)?.modified().ok()!=m.modified().ok(){return Err(invalid("Plik zmienił się podczas kopiowania"))}
   *files+=1;*bytes+=n;
  }else{return Err(invalid("Niedozwolony typ pliku"))}Ok(())
 }
@@ -181,3 +181,39 @@ pub fn apply_pending_mods(dir:&Path,mc:&str,loader:&str)->R<usize>{
  fn row(p:&Path,want:u8)->String{let m=fs::metadata(p).unwrap();format!("{want}\t{}\t{}\t{}",p.file_name().unwrap().to_str().unwrap(),m.len(),m.modified().unwrap().duration_since(UNIX_EPOCH).unwrap().as_millis())}
  #[test]fn enable_disable_and_stale(){let d=tempfile::tempdir().unwrap();let mods=d.path().join("mods");fs::create_dir(&mods).unwrap();let a=mods.join("a.jar");let b=mods.join("b.jar.off");jar(&a,"a");jar(&b,"b");let q=d.path().join(PENDING_MODS);fs::write(&q,format!("VENBU_MOD_QUEUE_1\n{}\n{}\n",row(&a,0),row(&b,1))).unwrap();assert_eq!(apply_pending_mods(d.path(),"1.21.4","fabric").unwrap(),2);assert!(mods.join("a.jar.disabled").is_file()&&mods.join("b.jar").is_file());assert!(!q.exists());fs::write(&q,"VENBU_MOD_QUEUE_1\n1\t../a.jar\t1\t1\n").unwrap();assert!(apply_pending_mods(d.path(),"1.21.4","fabric").is_err());assert!(q.exists());clear_pending_mods(d.path()).unwrap();}
 }
+
+pub fn clone_parallel(source:&Path,root:&Path)->R<PathBuf>{
+ if !safe(source)?.is_dir(){return Err(invalid("Nieprawidłowa instancja źródłowa"))}
+ fs::create_dir_all(root)?;if !safe(root)?.is_dir(){return Err(invalid("Nieprawidłowy folder sesji"))}
+ let source=source.canonicalize()?;let root=root.canonicalize()?;
+ if root.starts_with(&source)||source.starts_with(&root){return Err(invalid("Foldery sesji nie mogą się zawierać"))}
+ let stage=tempfile::Builder::new().prefix("session-").tempdir_in(&root)?;
+ let mut files=0;let mut bytes=0;
+ for name in ["config","resourcepacks","shaderpacks","options.txt","servers.dat","optionsof.txt","optionsshaders.txt","defaultconfigs"]{
+  let src=source.join(name);match fs::symlink_metadata(&src){Ok(_)=>snapshot_copy(&src,&stage.path().join(name),0,&mut files,&mut bytes)?,Err(e) if e.kind()==io::ErrorKind::NotFound=>{},Err(e)=>return Err(e)}
+ }
+ let mods=source.join("mods");
+ if fs::symlink_metadata(&mods).is_ok(){
+  if !safe(&mods)?.is_dir(){return Err(invalid("Nieprawidłowy folder mods"))}
+  let dest=stage.path().join("mods");fs::create_dir(&dest)?;
+  for e in fs::read_dir(&mods)?{let e=e?;let name=e.file_name();let n=name.to_string_lossy();
+   if crate::mod_library::active_name(&n)||crate::mod_library::disabled_base(&n).is_some(){
+    let p=e.path();if !safe(&p)?.is_file(){return Err(invalid("Nieprawidłowy plik moda"))}
+    snapshot_copy(&p,&dest.join(&name),0,&mut files,&mut bytes)?;
+   }
+  }
+ }
+ let managed=source.join("venbu-core-managed");
+ if fs::symlink_metadata(&managed).is_ok(){
+  if !safe(&managed)?.is_dir(){return Err(invalid("Nieprawidłowy katalog Core"))}
+  let dest=stage.path().join("venbu-core-managed");fs::create_dir(&dest)?;
+  for e in fs::read_dir(&managed)?{let e=e?;let name=e.file_name();let n=name.to_string_lossy();
+   if n.strip_suffix(".receipt").is_some_and(|s|s.len()==64&&s.bytes().all(|b|b.is_ascii_hexdigit())){
+    let p=e.path();let m=safe(&p)?;if !m.is_file()||m.len()>256{return Err(invalid("Nieprawidłowe potwierdzenie Core"))}snapshot_copy(&p,&dest.join(&name),0,&mut files,&mut bytes)?;
+   }
+  }
+ }
+ fs::write(stage.path().join("venbu-session.txt"),format!("Independent local session. Files: {files}\nBytes: {bytes}\nWorlds, logs and account data are not copied. No automatic merge or deletion.\n"))?;
+ Ok(stage.keep())
+}
+#[cfg(test)]mod parallel_copy_tests{use super::*;#[test]fn independent_session_preserves_active_files_and_excludes_live_state(){let d=tempfile::tempdir().unwrap();let source=d.path().join("game");fs::create_dir_all(source.join("mods/archived")).unwrap();fs::create_dir_all(source.join("saves/live")).unwrap();fs::create_dir_all(source.join("config")).unwrap();fs::write(source.join("mods/test.jar"),b"mod").unwrap();fs::write(source.join("mods/off.jar.disabled"),b"disabled").unwrap();fs::write(source.join("mods/archived/old.jar"),b"archive").unwrap();fs::write(source.join("config/settings.json"),b"{}").unwrap();fs::write(source.join("options.txt"),b"original").unwrap();fs::write(source.join("saves/live/level.dat"),b"world").unwrap();fs::write(source.join("venbu-game.log"),b"log").unwrap();fs::write(source.join("venbu-game-process.json"),b"pid").unwrap();fs::write(source.join("accounts.json"),b"secret").unwrap();let root=d.path().join("sessions");let a=clone_parallel(&source,&root).unwrap();let b=clone_parallel(&source,&root).unwrap();assert_ne!(a,b);for p in [&a,&b]{assert_eq!(fs::read(p.join("mods/test.jar")).unwrap(),b"mod");assert!(p.join("mods/off.jar.disabled").is_file());assert!(p.join("config/settings.json").is_file());for n in ["saves","mods/archived","venbu-game.log","venbu-game-process.json","accounts.json"]{assert!(!p.join(n).exists());}}fs::write(a.join("options.txt"),b"changed").unwrap();assert_eq!(fs::read(source.join("options.txt")).unwrap(),b"original");assert_eq!(fs::read(b.join("options.txt")).unwrap(),b"original");assert!(clone_parallel(&source,&source.join("sessions")).is_err());}}

@@ -43,6 +43,7 @@ pub fn owned_import(dir:&Path,imports:&Path)->bool{
 // through junctions or symlinks. External/shared instances retain explicit consent.
 pub fn owned_instance(dir:&Path,base:&Path)->bool{
  if owned_import(dir,&base.join("imports")){return true}
+ let sessions=base.join("sessions");if lib::plain(&sessions).is_ok_and(|m|m.is_dir())&&lib::plain(dir).is_ok_and(|m|m.is_dir())&&dir.canonicalize().ok().zip(sessions.canonicalize().ok()).is_some_and(|(d,r)|d.parent()==Some(r.as_path())&&d.file_name().is_some_and(|n|n.to_string_lossy().starts_with("session-")))&&lib::plain(&dir.join("venbu-session.txt")).is_ok_and(|m|m.is_file()){return true}
  let default=base.join("instance");
  if lib::plain(&default).is_ok_and(|m|m.is_dir())&&lib::plain(dir).is_ok_and(|m|m.is_dir())&&dir.canonicalize().ok().zip(default.canonicalize().ok()).is_some_and(|(d,r)|d==r){return true}
  let root=base.join("instances");

@@ -104,7 +104,7 @@ pub fn navigation(app:&mut App,ctx:&egui::Context){
     if window_control(ui,0,maximized).clicked(){ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));}
     ui.add_space(7.);ui.separator();ui.add_space(7.);
     let ready=app.can_play();
-    if button(ui,tr("GRAJ"),0,152.,38.,true,ready).on_hover_text(if ready{tr("GRAJ")}else{tr("Zaloguj się do Microsoft, aby zagrać.")}).clicked(){app.play();}
+    if button(ui,if app.sessions.active()>0{tr("GRAJ +")}else{tr("GRAJ")},0,152.,38.,true,ready).on_hover_text(if ready{tr("GRAJ")}else{tr("Zaloguj się do Microsoft, aby zagrać.")}).clicked(){app.play();}
     let nick=app.account.as_ref().map(|a|a.name.as_str()).unwrap_or(tr("Nie zalogowano")).to_owned();
     let nick_short=nick.chars().take(24).collect::<String>();
     if button(ui,&nick_short,8,174.,36.,false,true).on_hover_text(nick).clicked(){app.tab=0;app.dashboard.page=2;}
@@ -220,8 +220,8 @@ pub fn hero(ui:&mut egui::Ui,app:&App,loader:&str,mapped:bool){
  fit_text(&p,region(36.,20.),"MINECRAFT / JAVA EDITION",12.,MUTED,true);
  fit_text(&p,region(60.,54.),&format!("Minecraft {}",app.cfg.mc),38.,ui.visuals().text_color(),true);
  fit_text(&p,region(116.,27.),&format!("{loader}  ·  {}",if mapped{"Venbu Core"}else{"Universal Core"}),15.,egui::Color32::WHITE,true);
- let (state,color)=if app.game_exit.is_some(){(tr("Gra uruchomiona"),GREEN)}else if app.can_play(){(tr("Gotowy do gry"),GREEN)}else{(tr("Sprawdź konto i stan instancji"),MUTED)};
- p.circle_filled(egui::pos2(x+4.,rect.top()+175.),3.5,color);fit_text(&p,egui::Rect::from_min_max(region(162.,26.).min+egui::vec2(14.,0.),region(162.,26.).max),state,14.,color,true);
+ let (state,color)=if app.sessions.active()>0{(format!("{}: {}",tr("Aktywne sesje"),app.sessions.active()),GREEN)}else if app.can_play(){(tr("Gotowy do gry").to_owned(),GREEN)}else{(tr("Sprawdź konto i stan instancji").to_owned(),MUTED)};
+ p.circle_filled(egui::pos2(x+4.,rect.top()+175.),3.5,color);fit_text(&p,egui::Rect::from_min_max(region(162.,26.).min+egui::vec2(14.,0.),region(162.,26.).max),&state,14.,color,true);
 }
 pub fn open_folder(path:&std::path::Path)->Result<String,String>{
  std::fs::create_dir_all(path).map_err(|e|e.to_string())?;
