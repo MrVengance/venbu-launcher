@@ -92,7 +92,7 @@ fn visible(release:&Release,seen:&str,all:bool)->bool{
 }
 fn localized(pair:(&'static str,&'static str),polish:bool)->&'static str{if polish{pair.0}else{pair.1}}
 pub fn show(app:&mut App,ctx:&egui::Context){
- if !app.changelog_open||!app.cfg.onboarding_done||app.update_ack.is_some()||app.update_busy||app.game_exit.is_some(){return}
+ if !app.changelog_open||!app.cfg.onboarding_done||app.update_ack.is_some()||app.update_busy||app.sessions.active()>0||app.sessions.preparing(){return}
  let mut open=true;let mut dismiss=false;let polish=app.cfg.language==super::i18n::Language::Pl;
  let size=ctx.screen_rect().size();let width=(size.x-64.).clamp(240.,620.);let height=(size.y-220.).clamp(100.,430.);
  egui::Window::new(tr("Co nowego?")).id(egui::Id::new("venbu-changelog")).open(&mut open)
