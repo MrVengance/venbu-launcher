@@ -104,7 +104,7 @@ pub fn navigation(app:&mut App,ctx:&egui::Context){
     if window_control(ui,0,maximized).clicked(){ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));}
     ui.add_space(7.);ui.separator();ui.add_space(7.);
     let ready=app.can_play();
-    if button(ui,if app.sessions.active()>0{tr("GRAJ +")}else{tr("GRAJ")},0,152.,38.,true,ready).on_hover_text(if ready{tr("GRAJ")}else{tr("Zaloguj się do Microsoft, aby zagrać.")}).clicked(){app.play();}
+    if button(ui,if app.sessions.active()>0{tr("GRAJ +")}else{tr("GRAJ")},0,152.,38.,true,ready).on_hover_text(if ready{if app.sessions.active()>0{tr("GRAJ +")}else{tr("GRAJ")}}else if app.account.as_ref().is_none_or(|a|a.expired()){tr("Zaloguj się do Microsoft, aby zagrać.")}else{tr("W TOKU")}).clicked(){app.play();}
     let nick=app.account.as_ref().map(|a|a.name.as_str()).unwrap_or(tr("Nie zalogowano")).to_owned();
     let nick_short=nick.chars().take(24).collect::<String>();
     if button(ui,&nick_short,8,174.,36.,false,true).on_hover_text(nick).clicked(){app.tab=0;app.dashboard.page=2;}

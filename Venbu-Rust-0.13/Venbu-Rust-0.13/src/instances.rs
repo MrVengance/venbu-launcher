@@ -182,6 +182,7 @@ pub fn apply_pending_mods(dir:&Path,mc:&str,loader:&str)->R<usize>{
  #[test]fn enable_disable_and_stale(){let d=tempfile::tempdir().unwrap();let mods=d.path().join("mods");fs::create_dir(&mods).unwrap();let a=mods.join("a.jar");let b=mods.join("b.jar.off");jar(&a,"a");jar(&b,"b");let q=d.path().join(PENDING_MODS);fs::write(&q,format!("VENBU_MOD_QUEUE_1\n{}\n{}\n",row(&a,0),row(&b,1))).unwrap();assert_eq!(apply_pending_mods(d.path(),"1.21.4","fabric").unwrap(),2);assert!(mods.join("a.jar.disabled").is_file()&&mods.join("b.jar").is_file());assert!(!q.exists());fs::write(&q,"VENBU_MOD_QUEUE_1\n1\t../a.jar\t1\t1\n").unwrap();assert!(apply_pending_mods(d.path(),"1.21.4","fabric").is_err());assert!(q.exists());clear_pending_mods(d.path()).unwrap();}
 }
 
+fn exists_checked(p:&Path)->R<bool>{match fs::symlink_metadata(p){Ok(_)=>Ok(true),Err(e) if e.kind()==io::ErrorKind::NotFound=>Ok(false),Err(e)=>Err(e)}}
 pub fn clone_parallel(source:&Path,root:&Path)->R<PathBuf>{
  if !safe(source)?.is_dir(){return Err(invalid("Nieprawidłowa instancja źródłowa"))}
  fs::create_dir_all(root)?;if !safe(root)?.is_dir(){return Err(invalid("Nieprawidłowy folder sesji"))}
@@ -193,7 +194,7 @@ pub fn clone_parallel(source:&Path,root:&Path)->R<PathBuf>{
   let src=source.join(name);match fs::symlink_metadata(&src){Ok(_)=>snapshot_copy(&src,&stage.path().join(name),0,&mut files,&mut bytes)?,Err(e) if e.kind()==io::ErrorKind::NotFound=>{},Err(e)=>return Err(e)}
  }
  let mods=source.join("mods");
- if fs::symlink_metadata(&mods).is_ok(){
+ if exists_checked(&mods)?{
   if !safe(&mods)?.is_dir(){return Err(invalid("Nieprawidłowy folder mods"))}
   let dest=stage.path().join("mods");fs::create_dir(&dest)?;
   for e in fs::read_dir(&mods)?{let e=e?;let name=e.file_name();let n=name.to_string_lossy();
@@ -204,7 +205,7 @@ pub fn clone_parallel(source:&Path,root:&Path)->R<PathBuf>{
   }
  }
  let managed=source.join("venbu-core-managed");
- if fs::symlink_metadata(&managed).is_ok(){
+ if exists_checked(&managed)?{
   if !safe(&managed)?.is_dir(){return Err(invalid("Nieprawidłowy katalog Core"))}
   let dest=stage.path().join("venbu-core-managed");fs::create_dir(&dest)?;
   for e in fs::read_dir(&managed)?{let e=e?;let name=e.file_name();let n=name.to_string_lossy();
