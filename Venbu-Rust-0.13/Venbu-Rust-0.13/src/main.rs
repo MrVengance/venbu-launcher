@@ -312,15 +312,15 @@ impl eframe::App for App {fn update(&mut self,ctx:&egui::Context,_:&mut eframe::
  }
  }
  },Ok(Event::UpdateCommitted(r))=>{self.work=None;self.update_busy=false;match r{Ok(s)=>{self.update_notice=s.clone();self.status=s;},Err(e)=>{let s=format!("Nowa wersja działa, lecz trwała aktualizacja nie została zatwierdzona: {e}. Użyj instalatora tej wersji, aby naprawić skrót.");self.update_notice=s.clone();self.status=s;}}},Ok(Event::Status(s))=>{self.status=s;if self.login_cancel.is_some(){self.login_browser=None;}},Ok(Event::Browser(d))=>{if self.login_cancel.as_ref().is_some_and(|c|!c.load(std::sync::atomic::Ordering::Relaxed)){ctx.open_url(egui::OpenUrl::new_tab(d.url.clone()));self.login_browser=Some(d);self.status="Kontynuuj logowanie w przeglądarce".into();}}, Ok(Event::Restart(r))=>{self.work=None;self.update_busy=false;match r{Ok(version)=>{self.save();if self.settings_error.is_none(){if self.cfg.remember_accounts{if let Err(e)=account_vault::save(&base(),&self.cfg.client_id,&self.accounts){self.status=format!("Nie udało się zabezpieczyć sesji przed aktualizacją: {e}");return;}}match updater::start_supervisor(&version){Ok(())=>ctx.send_viewport_cmd(egui::ViewportCommand::Close),Err(e)=>self.status=e.to_string()}}},Err(e)=>self.status=e}},Ok(Event::Installed(r))=>{self.work=None;self.update_busy=false;self.status=match r{Ok(p)=>{self.installed_update=Some(p.clone());format!("Aktualizacja przygotowana: {}",p.display())},Err(e)=>e};}, Ok(Event::Login(a))=>{let cancelled=self.login_cancel.take().is_some_and(|c|c.load(std::sync::atomic::Ordering::Relaxed));self.login_browser=None;if !cancelled{self.status=format!("{}: {}",tr("Zalogowano"),a.name);self.accounts.retain(|old|old.uuid!=a.uuid&&(!old.expired()||old.renewable()));self.accounts.insert(0,a.clone());self.accounts.truncate(8);self.account=Some(a);self.next_refresh=std::time::Instant::now();self.persist_accounts();}else{self.status="Logowanie anulowane".into();}self.work=None;}, Ok(Event::Refreshed(uuid,result))=>{self.work=None;self.next_refresh=std::time::Instant::now()+std::time::Duration::from_secs(120);if self.account.as_ref().is_some_and(|a|a.uuid==uuid){match result{Ok(a)=>{self.accounts.retain(|old|old.uuid!=uuid);self.accounts.insert(0,a.clone());self.account=Some(a);self.status=tr("Sesja Microsoft odnowiona").into();self.persist_accounts();},Err(engine::RefreshFailure::Reauthenticate)=>{for a in &mut self.accounts{if a.uuid==uuid{a.refresh_token=None;}}if let Some(a)=self.account.as_mut(){a.refresh_token=None;}self.status=tr("Microsoft wymaga ponownego logowania.").into();self.persist_accounts();},Err(engine::RefreshFailure::Temporary)=>{self.status=tr("Nie można teraz odnowić sesji. Venbu spróbuje ponownie.").into();}}}}, Ok(Event::Done(r,launch))=>{self.login_cancel=None;self.login_browser=None;self.mod_view=None;self.mod_sets.clear();self.mod_cache=None;self.mod_scan=None;self.mod_error=None;let ok=r.is_ok();self.status=r.unwrap_or_else(|e|e);self.work=None;if ok&&launch&&self.cfg.close&&self.settings_error.is_none(){ctx.send_viewport_cmd(egui::ViewportCommand::Close);}},Err(mpsc::TryRecvError::Disconnected)=>{self.work=None;self.sessions.failed(ctx);self.login_cancel=None;self.login_browser=None;self.update_busy=false;self.status="Przerwano operację".into();},Err(_)=>ctx.request_repaint_after(poll)} }
-for ended in self.sessions.drain(){
+// Keep exit notifications queued while a launch, login or other worker owns the status.
+if self.work.is_none(){if let Some(ended)=select_session_report(self.sessions.drain()){
  let count=self.sessions.active();
- if self.work.is_some(){continue}
  self.status=match ended.result{
   Ok(true)=>{self.launch_diagnostic=None;format!("{} · {}: {count}",tr("Minecraft zakończył grę."),tr("Aktywne sesje"))},
   Ok(false)=>{self.status_open=true;self.status_page=0;let detail=diagnostics::inspect(&ended.dir).unwrap_or_default();self.launch_diagnostic=Some(ended.dir);format!("{}\n{}\n{}: {count}",tr("Minecraft zakończył się błędem. Sprawdź logi."),detail,tr("Aktywne sesje"))},
   Err(e)=>{self.launch_diagnostic=Some(ended.dir);format!("Monitor procesu Minecraft: {e}")}
  };
-}
+}}
 if let Some(rx)=&self.catalog_rx{match rx.try_recv(){Ok(r)=>{self.catalog_rx=None;match r{Ok(v)=>{self.versions=v;},Err(e)=>{if self.work.is_none(){self.status=format!("Katalog wersji: {e}. Dostępna jest lista wbudowana.");}}}},Err(mpsc::TryRecvError::Disconnected)=>{self.catalog_rx=None;},Err(_)=>ctx.request_repaint_after(std::time::Duration::from_millis(200))}}
 if let Some(rx)=&self.rx {match rx.try_recv(){
  Ok(r)=>{self.rx=None;let name=self.import_name.take();match r{
@@ -634,3 +634,24 @@ impl App{
 #[cfg(test)]mod removed_discord_settings_tests{use super::*;#[test]fn legacy_config_ignores_removed_discord_fields(){let c:Config=serde_json::from_value(serde_json::json!({"discord_rpc":true,"discord_app_id":"123456789012345678","mc":"1.21.3"})).unwrap();assert_eq!(c.mc,"1.21.3");let out=serde_json::to_value(c).unwrap();assert!(out.get("discord_rpc").is_none());assert!(out.get("discord_app_id").is_none());}}
 
 #[cfg(test)]mod cleanup_config_tests{use super::*;#[test]fn removed_manual_controls_use_automatic_defaults(){let mut c=Config::default();c.apply_profile_on_launch=true;c.zgc=true;c.core.target_fps=240;c.core.safe_mode=true;c.mc="..".into();c.normalize();assert!(!c.apply_profile_on_launch);assert!(!c.zgc);assert_eq!(c.core.target_fps,0);assert!(c.core.safe_mode);assert_eq!(c.mc,"1.21.4");}}
+
+ // Prefer the most recent abnormal exit to a clean exit in the same queued batch.
+ // The per-session diagnostic files remain on disk.
+fn select_session_report(mut ended:Vec<sessions::Ended>)->Option<sessions::Ended>{
+ let index=ended.iter().rposition(|e|!matches!(&e.result,Ok(true))).or_else(||ended.len().checked_sub(1))?;
+ Some(ended.remove(index))
+}
+#[cfg(test)]mod session_report_tests{
+ use super::*;
+ fn event(name:&str,result:guardian::GameExit)->sessions::Ended{sessions::Ended{dir:PathBuf::from(name),result}}
+ #[test]fn retains_failure_when_clean_session_exits_later(){
+  let report=select_session_report(vec![event("crash",Ok(false)),event("clean",Ok(true))]).unwrap();
+  assert_eq!(report.dir,PathBuf::from("crash"));assert!(matches!(report.result,Ok(false)));
+ }
+ #[test]fn newest_failure_or_latest_clean_exit_is_reported(){
+  let report=select_session_report(vec![event("old",Ok(false)),event("new",Err("monitor failed".into())),event("clean",Ok(true))]).unwrap();
+  assert_eq!(report.dir,PathBuf::from("new"));assert!(report.result.is_err());
+  assert_eq!(select_session_report(vec![event("first",Ok(true)),event("last",Ok(true))]).unwrap().dir,PathBuf::from("last"));
+  assert!(select_session_report(vec![]).is_none());
+ }
+}
