@@ -18,5 +18,6 @@ public final class AdaptivePolicy {
   if(elapsedMillis<=0||max<=0)return 0;
   return memoryPressure(used,max)&&gcMillis>elapsedMillis/10?1:0;
  }
+ public static boolean allowRuntimeTrials(boolean experimental,boolean active,boolean singleplayer){return experimental&&active&&singleplayer;}
  private AdaptivePolicy(){}
 }

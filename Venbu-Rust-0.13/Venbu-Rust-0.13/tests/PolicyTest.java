@@ -8,4 +8,5 @@ public class PolicyTest {public static void main(String[] args){
  if(AdaptivePolicy.deferChunks(1)||!AdaptivePolicy.deferChunks(2))throw new AssertionError();
  if(!AdaptivePolicy.hudCacheFresh(100,50)||AdaptivePolicy.hudCacheFresh(100_000_001,1))throw new AssertionError();
  if(AdaptivePolicy.pressureLevel(90,100,200,1000)!=1||AdaptivePolicy.pressureLevel(50,100,200,1000)!=0)throw new AssertionError();
+ if(!AdaptivePolicy.allowRuntimeTrials(true,true,true)||AdaptivePolicy.allowRuntimeTrials(true,true,false)||AdaptivePolicy.allowRuntimeTrials(false,true,true)||AdaptivePolicy.allowRuntimeTrials(true,false,true))throw new AssertionError("runtime trial scope");
  System.out.println("Policy PASS");}}

@@ -20,6 +20,12 @@ fn load(path:&Path)->R<Vec<Sample>>{
  if data.is_empty(){return Err("Brak pomiarów Core. Uruchom obsługiwaną wersję Fabric i zagraj przed analizą.".into())}Ok(data)
 }
 fn mean(data:&[Sample],f:impl Fn(&Sample)->f64)->f64{data.iter().map(f).sum::<f64>()/data.len() as f64}
+fn gc_window_totals(data:&[Sample])->Option<(f64,f64)>{
+ if data.len()<3||!data.iter().all(|s|s.nanos.is_some_and(|ns|ns>=1_000_000.&&s.gc*1e6<=ns)){return None}
+ let elapsed=data.iter().filter_map(|s|s.nanos).sum::<f64>()/1e6;let gc=data.iter().map(|s|s.gc).sum::<f64>();
+ (elapsed>0.).then_some((gc,elapsed))
+}
+#[cfg(test)]mod recent_gc_tests{use super::*;#[test]fn complete_timed_windows_only(){let a=sample("VENBU_METRICS fps=100 p95_ms=10 low1_fps=90 low01_fps=80 heap_mib=1800 gc_ms=200 target=100 level=0 frames=300 window_ns=3000000000").unwrap();assert_eq!(gc_window_totals(&[a,a,a]),Some((600.,9000.)));assert_eq!(gc_window_totals(&[a,a]),None);let b=Sample{nanos:None,..a};assert_eq!(gc_window_totals(&[a,b,a]),None);}}
 fn session_fps(data:&[Sample])->f64{
  if data.iter().all(|s|s.frames.is_some()&&s.nanos.is_some()){
   let frames=data.iter().filter_map(|s|s.frames).sum::<f64>();let time=data.iter().filter_map(|s|s.nanos).sum::<f64>();if time>0.{return frames*1e9/time;}
@@ -37,6 +43,9 @@ pub fn report(dir:&Path)->Result<Report,String>{
  let previous=load(&dir.join("venbu-game.previous.log")).unwrap_or_default();
  let summarize=|d:&[Sample]|format!("{} próbek · {:.1} FPS · 1% low {:.1} · p95 {:.2} ms · heap {:.0} MiB · adaptacja {:.0}%",d.len(),session_fps(d),mean(d,|s|s.low),mean(d,|s|s.p95),mean(d,|s|s.heap),100.*mean(d,|s|if s.level>0.{1.}else{0.}));
  let mut summary=format!("Bieżąca sesja: {}",summarize(&data));
+ let recent=&data[data.len().saturating_sub(20)..];
+ if let Some((gc,elapsed))=gc_window_totals(recent){summary.push_str(&format!("\nGC (ostatnie okna): {:.1}% czasu według liczników JVM",100.*gc/elapsed));if gc/elapsed>=0.05{summary.push_str("\nMożliwa presja pamięci: sprawdź limit sterty i porównaj 1% low po zmianie RAM. Czas GC nie jest dokładnym czasem zatrzymania klatek.");}}
+
  if let Some(ms)=preparation_ms(&dir.join("venbu-game.log")){summary.push_str(&format!("\nLauncher preparation (before JVM start): {:.2} s",ms as f64/1000.));}
  if let Some(max)=data.iter().filter_map(|s|s.max_frame).reduce(f64::max){let stutters:u64=data.iter().filter_map(|s|s.stutters).sum();summary.push_str(&format!("\nSkoki > 2× budżet: {stutters} · najdłuższa klatka: {max:.2} ms (z zachowanych okien)"));}
  if let Some(last)=data.iter().rev().find_map(|s|s.modules){let names=[(1,"cząsteczki"),(2,"cienie"),(4,"chunki"),(8,"encje")].into_iter().filter(|(bit,_)|last&bit!=0).map(|(_,name)|name).collect::<Vec<_>>();summary.push_str(&format!("\nOstatnie aktywne moduły: {}",if names.is_empty(){"brak".into()}else{names.join(", ")}));}

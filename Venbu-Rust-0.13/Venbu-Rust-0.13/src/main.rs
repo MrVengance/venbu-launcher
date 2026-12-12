@@ -371,7 +371,7 @@ impl App{
  let active_dir=self.cfg.active();
  let loader=if self.cfg.neo{"neoforge"}else if self.cfg.forge{"forge"}else if self.cfg.quilt{"quilt"}else if self.cfg.fabric{"fabric"}else{"vanilla"};
  if self.mod_context.as_ref()!=Some(&active_dir){self.reset_mods();self.mod_context=Some(active_dir.clone());}
- if (focused||self.mod_cache.as_ref().is_none_or(|(p,_,_)|p!=&active_dir))&&self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none()&&self.mod_cache.as_ref().is_none_or(|(p,t,_)|p!=&active_dir||t.elapsed().as_secs()>=if self.tab==1{6}else{30}){
+ if self.sessions.active()==0&&(focused||self.mod_cache.as_ref().is_none_or(|(p,_,_)|p!=&active_dir))&&self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none()&&self.mod_cache.as_ref().is_none_or(|(p,t,_)|p!=&active_dir||t.elapsed().as_secs()>=if self.tab==1{6}else{30}){
  let path=active_dir.clone();let previous=self.mod_cache.as_ref().filter(|(p,_,_)|p==&path).map(|(_,_,rows)|rows.clone());let(tx,rx)=mpsc::channel();self.mod_scan=Some((path.clone(),rx));std::thread::spawn(move||{
  let result=(||->Result<(Vec<mod_library::ModFile>,Vec<PathBuf>,Option<String>),String>{
  let rows=mod_library::scan_live_cached(&path,previous.as_deref().map(Vec::as_slice).unwrap_or(&[])).map_err(|e|e.to_string())?;let sets=mod_sets::folders_from_rows(&path,&rows);Ok((rows,sets,None))
@@ -379,7 +379,7 @@ impl App{
  });
  }
  if self.mod_scan.is_some(){ctx.request_repaint_after(poll);}
- if focused&&self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none(){if let Some((p,t,_))=&self.mod_cache{if p==&active_dir{ctx.request_repaint_after(std::time::Duration::from_secs(if self.tab==1{6}else{30}).saturating_sub(t.elapsed()));}}}
+ if self.sessions.active()==0&&focused&&self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none(){if let Some((p,t,_))=&self.mod_cache{if p==&active_dir{ctx.request_repaint_after(std::time::Duration::from_secs(if self.tab==1{6}else{30}).saturating_sub(t.elapsed()));}}}
  let rows=self.mod_cache.as_ref().filter(|(p,_,_)|p==&active_dir).map(|(_,_,rows)|rows.clone()).unwrap_or_else(||{static EMPTY:std::sync::OnceLock<std::sync::Arc<Vec<mod_library::ModFile>>>=std::sync::OnceLock::new();EMPTY.get_or_init(Default::default).clone()});
  let view=self.library_view(&rows,&active_dir);
  let browsing=self.cfg.mc.clone();
@@ -448,7 +448,7 @@ impl App{
   ui_shell::panel(ui,|ui|{
    ui.heading(tr("Pamięć RAM"));
    let mut changed=ui.checkbox(&mut self.cfg.smart_ram,tr("Automatycznie dobieraj RAM")).changed();
-   ui.label(tr("Maksymalna sterta JVM (GB)"));centered_control(ui,|ui|{ui.spacing_mut().slider_width=250.;let response=ui.add(egui::Slider::new(&mut self.cfg.ram,2..=16));changed|=response.drag_stopped()||response.changed()&&!response.dragged();});
+   ui.label(tr("Maksymalna sterta JVM (GB)"));ui.label(tr("Przy przycięciach wypróbuj 3–4 GB. Limit nie obejmuje pamięci natywnej."));centered_control(ui,|ui|{ui.spacing_mut().slider_width=250.;let response=ui.add(egui::Slider::new(&mut self.cfg.ram,2..=16));changed|=response.drag_stopped()||response.changed()&&!response.dragged();});
    if changed{self.save();}
   });
   ui.add_space(12.);performance_ui::show(self,ui,ctx);
@@ -483,7 +483,7 @@ if ui.add_enabled(self.work.is_none(),egui::Checkbox::new(&mut self.cfg.remember
 if self.cfg.remember_accounts&&self.account.as_ref().is_some_and(|a|!a.renewable()){ui.small(tr("Zaloguj się ponownie, aby włączyć automatyczne odnawianie."));}
 if ui.add_enabled(self.session_idle()&&self.mod_scan.is_none()&&!self.cfg.client_id.trim().is_empty(),egui::Button::new(if self.account.is_some(){tr("Dodaj konto Microsoft")}else{tr("Zaloguj Microsoft")}).min_size(egui::vec2(260.,42.))).clicked(){self.begin_microsoft_login(ctx);}
 if !self.accounts.is_empty(){ui.menu_button(tr("Konta"),|ui|{for account in self.accounts.clone().into_iter().filter(|a|!a.expired()||a.renewable()){if ui.add_enabled(self.work.is_none(),egui::Button::new(&account.name)).clicked(){self.accounts.retain(|a|a.uuid!=account.uuid);self.accounts.insert(0,account.clone());self.account=Some(account);self.next_refresh=std::time::Instant::now();self.persist_accounts();}}});}
-ui.add_space(8.);ui.separator();ui.heading(tr("Wydajność"));centered_control(ui,|ui|{egui::ComboBox::from_id_salt("Profil").width(240.).selected_text([tr("Najwięcej FPS"),tr("Rywalizacja"),tr("Zbalansowany"),tr("Własny")][self.cfg.profile.min(3)]).show_ui(ui,|ui|{for(i,t)in [tr("Najwięcej FPS"),tr("Rywalizacja"),tr("Zbalansowany"),tr("Własny")].iter().enumerate(){ui.selectable_value(&mut self.cfg.profile,i,*t);}});});ui.label(if self.cfg.smart_ram{format!("{} · ≤ {} GB",tr("RAM: automatycznie"),self.cfg.ram)}else{format!("RAM: {} GB",self.cfg.ram)});if self.cfg.fabric||self.cfg.quilt||self.cfg.forge||self.cfg.neo{ui.label("Venbu FPS Pack · automatyczny");}else{ui.label("Vanilla · bez paczki modów FPS");}
+ui.add_space(8.);ui.separator();ui.heading(tr("Wydajność"));centered_control(ui,|ui|{egui::ComboBox::from_id_salt("Profil").width(240.).selected_text([tr("Najwięcej FPS"),tr("Rywalizacja"),tr("Zbalansowany"),tr("Własny")][self.cfg.profile.min(3)]).show_ui(ui,|ui|{for(i,t)in [tr("Najwięcej FPS"),tr("Rywalizacja"),tr("Zbalansowany"),tr("Własny")].iter().enumerate(){ui.selectable_value(&mut self.cfg.profile,i,*t);}});});ui.label(if self.cfg.smart_ram{format!("{} · ≤ {} GB",tr("RAM: automatycznie"),self.cfg.ram)}else{format!("RAM: {} GB",self.cfg.ram)});ui.label(tr("Standardowe profile: bez eksperymentalnych zmian grafiki podczas gry."));if self.cfg.fabric||self.cfg.quilt||self.cfg.forge||self.cfg.neo{ui.label("Venbu FPS Pack · automatyczny");}else{ui.label("Vanilla · bez paczki modów FPS");}
 });
  });
  if before!=self.cfg.key()||before_profile!=self.cfg.profile{self.reset_mods();self.save();}

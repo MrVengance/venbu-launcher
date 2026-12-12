@@ -78,7 +78,7 @@ jobs:
         run: |
           gradle -p core clean build --no-daemon --stacktrace
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (!(Test-Path core/build/libs/venbu-core-1.5.8.jar)) { throw 'Required Core JAR missing' }
+          if (!(Test-Path core/build/libs/venbu-core-1.5.9.jar)) { throw 'Required Core JAR missing' }
           if (!(Test-Path core/build/libs/venbu-universal-agent.jar)) { throw 'Universal Core JAR missing' }
       - name: Smoke test universal JVM diagnostics
         run: |
@@ -119,7 +119,7 @@ jobs:
           $raw=[IO.File]::ReadAllText((Resolve-Path $path))
           $pattern='(?m)(^name = "venbu-launcher"\r?\nversion = ")2\.9\.23(")'
           if ([regex]::Matches($raw,$pattern).Count -ne 1) { throw 'Unexpected root package in pinned lockfile' }
-          $raw=[regex]::Replace($raw,$pattern,'${1}3.1.2${2}')
+          $raw=[regex]::Replace($raw,$pattern,'${1}3.1.3${2}')
           [IO.File]::WriteAllText((Join-Path (Get-Location) 'Venbu-Rust-0.13/Venbu-Rust-0.13/Cargo.lock'),$raw,[Text.UTF8Encoding]::new($false))
 
       - name: Apply targeted serde_json security update
@@ -191,7 +191,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: venbu-core-fabric-1.21.4
-          path: Venbu-Rust-0.13/Venbu-Rust-0.13/core/build/libs/venbu-core-1.5.8.jar
+          path: Venbu-Rust-0.13/Venbu-Rust-0.13/core/build/libs/venbu-core-1.5.9.jar
           if-no-files-found: warn
       - name: Upload launcher
         if: success()
@@ -295,7 +295,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify and stage version-specific JAR
         run: |
-          $jar = (Resolve-Path core/build/libs/venbu-core-1.5.8.jar).Path
+          $jar = (Resolve-Path core/build/libs/venbu-core-1.5.9.jar).Path
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $zip = [IO.Compression.ZipFile]::OpenRead($jar)
           try {
@@ -303,7 +303,7 @@ jobs:
             if (!$entry) { throw 'Missing Fabric metadata' }
             $reader = [IO.StreamReader]::new($entry.Open())
             try { $meta = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
-            if ($meta.id -ne 'venbu_core' -or $meta.version -ne '1.5.8' -or $meta.depends.minecraft -ne '${{ matrix.mc }}') { throw 'Incorrect Minecraft version metadata' }
+            if ($meta.id -ne 'venbu_core' -or $meta.version -ne '1.5.9' -or $meta.depends.minecraft -ne '${{ matrix.mc }}') { throw 'Incorrect Minecraft version metadata' }
             $mixEntry=$zip.GetEntry("venbu.mixins.json")
             if (!$mixEntry) { throw 'Missing Mixin config' }
             $reader=[IO.StreamReader]::new($mixEntry.Open())

@@ -554,7 +554,7 @@ const FPS_PROJECTS:&[&str]=&["sodium","embeddium","lithium","ferrite-core","imme
 fn fps_fingerprint(dir:&Path,mc:&str,loader:&str)->R<String>{fps_fingerprint_rows(mc,loader,&crate::mod_library::scan(dir)?)}
 fn fps_fingerprint_rows(mc:&str,loader:&str,rows:&[crate::mod_library::ModFile])->R<String>{
  let mut h=sha2::Sha256::new();
- h.update(format!("{}|{mc}|{loader}|{:?}",env!("CARGO_PKG_VERSION"),FPS_PROJECTS));
+ h.update(format!("fps-pack-v2|{mc}|{loader}|{:?}",FPS_PROJECTS));
  for m in rows{
   if m.ids.contains("venbu_core"){continue}
   let meta=plain_meta(&m.path)?;
@@ -600,10 +600,10 @@ fn mods_with_rows(dir:&Path,mc:&str,loader:&str,rows:Option<&[crate::mod_library
 
  let cache=dir.join("venbu-fps-pack.state");
  let key=match rows{Some(previous)=>fps_fingerprint_rows(mc,loader,&crate::mod_library::scan_root_cached(dir,previous)?)?,None=>fps_fingerprint(dir,mc,loader)?};
- if fps_cache_matches(&cache,&key){return Ok("Venbu FPS Pack: aktualna konfiguracja zweryfikowana".into())}
+ if rows.is_some()&&fps_cache_matches(&cache,&key){return Ok("Venbu FPS Pack: aktualna konfiguracja zweryfikowana".into())}
  restore_fps_mods(dir,mc,loader)?;
  let result=install_projects(dir,mc,loader,FPS_PROJECTS,true)?;
- let updates=auto_update_pack(dir,mc,loader)?;
+ let updates=if rows.is_none(){auto_update_pack(dir,mc,loader)?}else{"FPS Pack: zachowano zainstalowane wersje podczas startu.".to_owned()};
  let result=format!("{result}\n{updates}");
  let key=fps_fingerprint(dir,mc,loader)?;
  if fs::symlink_metadata(&cache).is_ok()&&!plain_meta(&cache)?.is_file(){return Err("Nieprawidłowy cache paczki FPS".into())}
@@ -751,7 +751,7 @@ if idx["virtual"]==true||idx["map_to_resources"]==true {for (name,obj) in object
  let Some(a)=a else{progress("Sprawdzanie plików zakończone");return Ok(None)};
  if a.expired(){return Err("Sesja Minecraft wygasła; zaloguj się ponownie".into())}
  progress("Przygotowanie instancji i ustawień");let java=runtime;if core_available {progress("Weryfikacja obowiązkowego Venbu Core");install_core(dir,mc)?;}else if use_fabric||use_quilt||forge||neo{retire_other_core(dir,None)?;}if apply_profile&&!recovery_mode&&["1.20.6","1.21","1.21.1","1.21.2","1.21.3","1.21.4"].contains(&mc){optimize(dir,profile)?;}let classpath=std::env::join_paths(cp)?.to_string_lossy().into_owned();let vars:HashMap<&str,String>=HashMap::from([("natives_directory",natives.display().to_string()),("launcher_name","Venbu Launcher".into()),("launcher_version",env!("CARGO_PKG_VERSION").into()),("classpath",classpath),("auth_player_name",a.name.clone()),("version_name",fabric["id"].as_str().unwrap_or(mc).into()),("game_directory",dir.display().to_string()),("assets_root",assets.display().to_string()),("assets_index_name",id.into()),("auth_uuid",a.uuid.clone()),("auth_access_token",a.token.clone()),("clientid",String::new()),("auth_xuid",String::new()),("user_type","msa".into()),("version_type",entry["type"].as_str().unwrap_or("release").into()),("auth_session",format!("token:{}:{}",a.token,a.uuid)),("user_properties","{}".into()),("game_assets",if idx["virtual"]==true{assets.join("virtual").join(id).display().to_string()}else{assets.display().to_string()}),("library_directory",libs.display().to_string()),("classpath_separator",";".into())]);let expand=|x:String|expand_argument(&x,&vars);let(total,available)=crate::performance::memory();if available<4{return Err("Za mało dostępnej pamięci RAM (minimum 4 GB przed startem)".into())}let plan=crate::performance::configured_plan(total,available,crate::performance::mod_count(dir),ram,smart_ram,zgc);let learning_key=core_context(dir,mc,&fabric,profile,plan.ram,major,core);
- let use_zgc=!recovery_mode&&(zgc||crate::benchmark::gc_recommendation(&dir.join("venbu-game.log"),&learning_key,major,plan.ram,core.smart_gc&&!core.safe_mode&&core_available));
+ let use_zgc=!recovery_mode&&(zgc||(profile==3&&crate::benchmark::gc_recommendation(&dir.join("venbu-game.log"),&learning_key,major,plan.ram,core.smart_gc&&!core.safe_mode&&core_available)));
  let preferred=if core.learn_modules&&!core.safe_mode&&core_available{crate::performance::consensus_from_log(&dir.join("venbu-game.log"),&learning_key)&core.modules}else{0};
  let mut cmd=Command::new(java);cmd.args(core.flags(profile)).arg(format!("-Dvenbu.preferred={preferred}")).arg("-Dvenbu.launcher=true").arg(format!("-Dvenbu.gameVersion={mc}")).arg(format!("-Dvenbu.targetFps={}",core.target_fps));let universal_arg=if !recovery_mode&&crate::performance::core_tier(mc,use_fabric,major)==crate::performance::CoreTier::Universal{let agent=std::path::absolute(universal_agent(root)?)?;let mut arg=std::ffi::OsString::from("-javaagent:");arg.push(agent);Some(arg)}else{None};cmd.args(universal_arg.iter());cmd.current_dir(dir).arg(format!("-Xms{}G",plan.initial)).arg(format!("-Xmx{}G",plan.ram));cmd.args(crate::performance::jvm_flags(major,use_zgc,plan.ram));if meta["arguments"]["jvm"].is_null(){cmd.arg(format!("-Djava.library.path={}",natives.display())).arg("-cp").arg(vars["classpath"].clone());}for x in args(&meta["arguments"]["jvm"]).into_iter().chain(args(&fabric["arguments"]["jvm"])){let arg=expand(x);if !heap_size_arg(&arg){cmd.arg(arg);}}if let Some(log)=meta["logging"]["client"]["file"].as_object(){let id=log.get("id").and_then(Value::as_str).ok_or("Logging id missing")?;safe_component(id)?;let path=root.join("assets").join("log_configs").join(id);download(&c,s(&meta["logging"]["client"]["file"]["url"])?,&path,meta["logging"]["client"]["file"]["sha1"].as_str().unwrap_or(""))?;if let Some(arg)=meta["logging"]["client"]["argument"].as_str(){cmd.arg(arg.replace("${path}",&path.display().to_string()));}}cmd.arg(s(&fabric["mainClass"])?);let game_args=merged_game_args(&meta,&fabric);for x in game_args{cmd.arg(expand(x));}if let Some(address)=server{crate::servers::parse_address(address)?;if !crate::servers::supports_quickplay(mc){return Err("Quick Play wymaga Minecraft 1.20 lub nowszego".into())}cmd.arg("--quickPlayMultiplayer").arg(address);}if a.expired(){return Err("Minecraft session expired during preparation. Sign in again; downloaded files are preserved.".into())}
  progress("Uruchamianie procesu Minecraft");let log_path=dir.join("venbu-game.log");if log_path.is_file(){rotate_game_log(&log_path,&dir.join("venbu-game.previous.log"))?;}let log=fs::File::create(&log_path)?;
@@ -853,7 +853,7 @@ fn universal_agent(root:&Path)->R<PathBuf>{
 fn install_core(dir:&Path,mc:&str)->R<()> {
  safe_component(mc)?;
  if mc=="1.21.4"{
-  return install_core_bytes(dir,mc,include_bytes!("../core/build/libs/venbu-core-1.5.8.jar"),"venbu-core-0.3.0.jar")
+  return install_core_bytes(dir,mc,include_bytes!("../core/build/libs/venbu-core-1.5.9.jar"),"venbu-core-0.3.0.jar")
  }
  let exe=std::env::current_exe()?;let core_dir=crate::updater::core_directory(&exe)?;
  let name=format!("venbu-core-{mc}.jar");

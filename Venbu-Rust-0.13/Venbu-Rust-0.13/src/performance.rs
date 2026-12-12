@@ -2,7 +2,7 @@ use std::{fs,path::Path,collections::BTreeMap};
 #[derive(Debug,Clone)]
 pub struct Plan {pub ram:u32,pub initial:u32,pub collector:&'static str}
 pub fn plan(total:u32,available:u32,mods:usize,manual:Option<u32>,zgc:bool)->Plan {
- let target=match mods {0..=40=>2,41..=80=>3,81..=160=>4,161..=300=>6,_=>8};
+ let target=match mods {0..=15=>3,16..=80=>4,81..=160=>5,161..=300=>6,_=>8};
  let available=available.min(total);
  // Protect OS headroom on larger machines as well, without overallocating heap.
  let reserve=(total/8).clamp(2,8).max(if available<8{3}else{2});
@@ -16,10 +16,10 @@ pub fn configured_plan(total:u32,available:u32,mods:usize,limit:u32,smart:bool,z
  if !smart{return plan(total,available,mods,Some(limit),zgc)}
  let target=plan(total,available,mods,None,zgc).ram.min(limit.clamp(2,16));
  let mut p=plan(total,available,mods,Some(target),zgc);
- p.initial=1;
+ p.initial=if p.ram>=4&&available>=8{2}else{1};
  p
 }
-#[cfg(test)]mod configured_memory_tests{use super::*;#[test]fn smart_respects_user_limit_and_avoids_large_heap_for_light_clients(){assert_eq!(configured_plan(32,24,20,4,true,false).ram,2);assert_eq!(configured_plan(32,24,120,2,true,false).ram,2);assert_eq!(configured_plan(32,24,120,4,true,false).ram,4);assert_eq!(configured_plan(32,24,350,4,true,false).ram,4);assert_eq!(configured_plan(32,24,350,8,true,false).initial,1);assert_eq!(configured_plan(32,24,20,7,false,false).ram,7);assert_eq!(configured_plan(32,5,350,16,true,false).ram,2);}}
+#[cfg(test)]mod configured_memory_tests{use super::*;#[test]fn smart_respects_user_limit_and_avoids_large_heap_for_light_clients(){assert_eq!(configured_plan(32,24,20,4,true,false).ram,4);assert_eq!(configured_plan(32,24,20,2,true,false).ram,2);assert_eq!(configured_plan(32,24,0,4,true,false).ram,3);assert_eq!(configured_plan(32,24,120,2,true,false).ram,2);assert_eq!(configured_plan(32,24,120,4,true,false).ram,4);assert_eq!(configured_plan(32,24,350,4,true,false).ram,4);assert_eq!(configured_plan(32,24,350,8,true,false).initial,2);assert_eq!(configured_plan(32,24,20,7,false,false).ram,7);assert_eq!(configured_plan(32,5,350,16,true,false).ram,2);}}
 pub fn memory()->(u32,u32){
  #[cfg(windows)] {use std::mem::size_of; #[repr(C)] struct Status{length:u32,load:u32,total:u64,available:u64,page_total:u64,page_available:u64,virtual_total:u64,virtual_available:u64,extended:u64}
  #[link(name="kernel32")] extern "system" {fn GlobalMemoryStatusEx(s:*mut Status)->i32;}
@@ -47,7 +47,7 @@ pub fn audit(dir:&Path)->Vec<String>{
  }
  for(id,files)in ids{if files.len()>1{issues.push(format!("Duplikat {id}: {}",files.join(", ")))}}issues
 }
-#[cfg(test)] mod tests{use super::*;#[test]fn typical(){assert_eq!(plan(32,24,20,None,false).ram,2);assert_eq!(plan(32,24,180,None,false).ram,6);}#[test]fn cap(){assert_eq!(plan(8,4,300,Some(16),false).ram,2);}}
+#[cfg(test)] mod tests{use super::*;#[test]fn typical(){assert_eq!(plan(32,24,20,None,false).ram,4);assert_eq!(plan(32,24,180,None,false).ram,6);}#[test]fn cap(){assert_eq!(plan(8,4,300,Some(16),false).ram,2);}}
 
 pub fn logical_cpus()->usize{std::thread::available_parallelism().map(|n|n.get()).unwrap_or(4)}
 // Network and disk contention limit: no more than 12 concurrent downloads.
@@ -81,7 +81,7 @@ pub fn hardware_summary()->String{
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize,serde::Deserialize)]
 #[serde(default)]
 pub struct CoreSettings{pub target_fps:u16,pub modules:u8,pub safe_mode:bool,pub metrics:bool,pub profile_render:bool,pub smart_chunks:bool,pub learn_modules:bool,pub recover_start:bool,pub smart_gc:bool,pub gpu_timing:bool}
-impl Default for CoreSettings{fn default()->Self{Self{target_fps:0,modules:15,safe_mode:false,metrics:true,profile_render:false,smart_chunks:true,learn_modules:true,recover_start:true,smart_gc:true,gpu_timing:true}}}
+impl Default for CoreSettings{fn default()->Self{Self{target_fps:0,modules:15,safe_mode:false,metrics:true,profile_render:false,smart_chunks:true,learn_modules:true,recover_start:true,smart_gc:true,gpu_timing:false}}}
 pub const CORE_TARGETS:&[&str]=&["1.20.6","1.21","1.21.1","1.21.2","1.21.3","1.21.4"];
 pub fn core_supported(mc:&str,fabric:bool)->bool{fabric&&CORE_TARGETS.contains(&mc)}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
@@ -97,12 +97,12 @@ impl CoreSettings{
  pub fn managed()->Self{Self::default()}
  pub fn flags(self,profile:usize)->[String;8]{
   [format!("-Dvenbu.metrics={}",self.metrics&&!self.safe_mode),
-   format!("-Dvenbu.adaptive={}",profile==0&&!self.safe_mode&&(self.modules&15)!=0),
+   format!("-Dvenbu.adaptive={}",profile==3&&!self.safe_mode&&(self.modules&15)!=0),
    format!("-Dvenbu.modules={}",self.modules&15),
    format!("-Dvenbu.profileRender={}",self.profile_render&&self.metrics&&!self.safe_mode),
-   format!("-Dvenbu.smartChunks={}",self.smart_chunks&&profile==0&&!self.safe_mode&&(self.modules&4)!=0),
+   format!("-Dvenbu.smartChunks={}",self.smart_chunks&&profile==3&&!self.safe_mode&&(self.modules&4)!=0),
    format!("-Dvenbu.gpuTiming={}",self.gpu_timing&&self.metrics&&!self.safe_mode),
-   format!("-Dvenbu.experimentalHudCache={}",profile==0&&!self.safe_mode&&(self.modules&15)!=0),format!("-Dvenbu.safeMode={}",self.safe_mode)]
+   format!("-Dvenbu.experimentalHudCache={}",false),format!("-Dvenbu.safeMode={}",self.safe_mode)]
  }
 }
 #[cfg(test)]mod core_config_tests{use super::*;#[test]fn safe_mode_disables_runtime_hooks(){let mut c=CoreSettings::default();c.safe_mode=true;c.profile_render=true;assert_eq!(c.flags(0),["-Dvenbu.metrics=false","-Dvenbu.adaptive=false","-Dvenbu.modules=15","-Dvenbu.profileRender=false","-Dvenbu.smartChunks=false","-Dvenbu.gpuTiming=false","-Dvenbu.experimentalHudCache=false","-Dvenbu.safeMode=true"]);}#[test]fn modules_and_profile(){let mut c=CoreSettings::default();c.modules=0xff;assert_eq!(c.flags(0)[2],"-Dvenbu.modules=15");assert_eq!(c.flags(1)[1],"-Dvenbu.adaptive=false");c.modules=0;assert_eq!(c.flags(0)[1],"-Dvenbu.adaptive=false");}#[test]fn legacy_config_defaults(){let c:CoreSettings=serde_json::from_str("{}").unwrap();assert_eq!(c,CoreSettings::default());}}
@@ -129,7 +129,7 @@ pub fn recommend_zgc(major:u64,ram:u32,cpus:usize,enabled:bool,matched:bool,fram
 
 #[cfg(test)]mod mandatory_core_tests{use super::*;#[test]fn mandatory_policy(){let old:CoreSettings=serde_json::from_str(r#"{"modules":0,"metrics":false,"safe_mode":true,"recover_start":false,"learn_modules":false}"#).unwrap();assert_ne!(old,CoreSettings::managed());let c=CoreSettings::managed();assert_eq!(c.modules,15);assert!(c.metrics&&c.learn_modules&&c.recover_start&&c.smart_gc&&!c.safe_mode);assert!(core_supported("1.21.4",true));assert!(!core_supported("1.21.5",true));assert!(!core_supported("1.21.4",false));}}
 
-#[cfg(test)]mod confirmed_core_features_tests{use super::*;#[test]fn managed_features_are_automatic_and_recovery_safe(){let c=CoreSettings::managed();let flags=c.flags(0);assert_eq!(flags[4],"-Dvenbu.smartChunks=true");assert_eq!(flags[5],"-Dvenbu.gpuTiming=true");assert_eq!(flags[6],"-Dvenbu.experimentalHudCache=true");let balanced=c.flags(2);assert_eq!(balanced[4],"-Dvenbu.smartChunks=false");assert_eq!(balanced[6],"-Dvenbu.experimentalHudCache=false");let mut safe=c;safe.safe_mode=true;let flags=safe.flags(0);for i in [0,1,3,4,5,6]{assert!(flags[i].ends_with("=false"));}}}
+#[cfg(test)]mod confirmed_core_features_tests{use super::*;#[test]fn managed_features_are_automatic_and_recovery_safe(){let c=CoreSettings::managed();let flags=c.flags(0);assert_eq!(flags[1],"-Dvenbu.adaptive=false");assert_eq!(flags[4],"-Dvenbu.smartChunks=false");assert_eq!(flags[5],"-Dvenbu.gpuTiming=false");assert_eq!(flags[6],"-Dvenbu.experimentalHudCache=false");let custom=c.flags(3);assert_eq!(custom[1],"-Dvenbu.adaptive=true");assert_eq!(custom[4],"-Dvenbu.smartChunks=true");let balanced=c.flags(2);assert_eq!(balanced[4],"-Dvenbu.smartChunks=false");assert_eq!(balanced[6],"-Dvenbu.experimentalHudCache=false");let mut safe=c;safe.safe_mode=true;let flags=safe.flags(0);for i in [0,1,3,4,5,6]{assert!(flags[i].ends_with("=false"));}}}
 
 // Require recent repeated acceptance. The newest window can revoke a previous preference.
 pub fn consensus_from_log(path:&Path,key:&str)->u8{

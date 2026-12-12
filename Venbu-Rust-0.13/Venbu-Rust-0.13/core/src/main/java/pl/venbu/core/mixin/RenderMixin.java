@@ -86,7 +86,7 @@ public abstract class RenderMixin {
   int measuredMask=venbu$actualMask,measuredTrial=venbu$policy.trial();
   if(fresh)venbu$seenWindow=venbu$controller.completedWindows;
   int mask=0;
-  if(venbu$adaptive&&active&&venbu$controller.ready){
+  if(AdaptivePolicy.allowRuntimeTrials(venbu$adaptive,active,mc.isInSingleplayer())&&venbu$controller.ready){
    mask=fresh?venbu$policy.update(level,measuredMask,venbu$controller.fps,venbu$controller.p95,venbu$controller.windowFrames==0?0:(double)venbu$controller.windowStutters/venbu$controller.windowFrames):venbu$policy.chosen();
   }
   if(venbu$adaptive&&(mask!=venbu$lastMask||(mask!=0&&now-venbu$lastOptions>=250_000_000L))){
@@ -106,7 +106,7 @@ public abstract class RenderMixin {
    double renderMs=venbu$renderCount==0?0:venbu$renderTotal/(1e6*venbu$renderCount);
    long cpu=venbu$cpuTime();double cpuBusy=cpu>=0&&venbu$lastCpu>=0&&cpu>=venbu$lastCpu&&elapsed>0?Math.min(100.0,(cpu-venbu$lastCpu)/(elapsed*10000.0)):-1;venbu$lastCpu=cpu;
    double gpuMs=venbu$gpu==null?-1:venbu$gpu.consume();
-   venbu$vram.sample(now);
+   if(venbu$gpuEnabled)venbu$vram.sample(now);
    double stutterRate=venbu$controller.windowFrames==0?0:(double)venbu$controller.windowStutters/venbu$controller.windowFrames;
    int bottleneck=venbu$coordinator.update(venbu$controller.fps,venbu$controller.p95,cpuBusy,gpuMs,stutterRate,gc,elapsed,used,max,venbu$effectiveTarget);
    venbu$policy.prioritize(venbu$coordinator.priorityMask(venbu$alternateRenderer));
