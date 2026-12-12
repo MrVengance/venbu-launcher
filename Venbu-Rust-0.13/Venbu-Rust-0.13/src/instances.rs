@@ -185,10 +185,13 @@ pub fn apply_pending_mods(dir:&Path,mc:&str,loader:&str)->R<usize>{
 fn exists_checked(p:&Path)->R<bool>{match fs::symlink_metadata(p){Ok(_)=>Ok(true),Err(e) if e.kind()==io::ErrorKind::NotFound=>Ok(false),Err(e)=>Err(e)}}
 pub fn clone_parallel(source:&Path,root:&Path)->R<PathBuf>{
  if !safe(source)?.is_dir(){return Err(invalid("Nieprawidłowa instancja źródłowa"))}
- fs::create_dir_all(root)?;if !safe(root)?.is_dir(){return Err(invalid("Nieprawidłowy folder sesji"))}
- let source=source.canonicalize()?;let root=root.canonicalize()?;
- if root.starts_with(&source)||source.starts_with(&root){return Err(invalid("Foldery sesji nie mogą się zawierać"))}
- let stage=tempfile::Builder::new().prefix("session-").tempdir_in(&root)?;
+ let source=source.canonicalize()?;
+ let root_path=std::path::absolute(root)?;
+ if root_path.starts_with(&source){return Err(invalid("Foldery sesji nie mogą się zawierać"))}
+ fs::create_dir_all(&root_path)?;if !safe(&root_path)?.is_dir(){return Err(invalid("Nieprawidłowy folder sesji"))}
+ let canonical_root=root_path.canonicalize()?;
+ if canonical_root.starts_with(&source)||source.starts_with(&canonical_root){return Err(invalid("Foldery sesji nie mogą się zawierać"))}
+ let stage=tempfile::Builder::new().prefix("session-").tempdir_in(&root_path)?;
  let mut files=0;let mut bytes=0;
  for name in ["config","resourcepacks","shaderpacks","options.txt","servers.dat","optionsof.txt","optionsshaders.txt","defaultconfigs"]{
   let src=source.join(name);match fs::symlink_metadata(&src){Ok(_)=>snapshot_copy(&src,&stage.path().join(name),0,&mut files,&mut bytes)?,Err(e) if e.kind()==io::ErrorKind::NotFound=>{},Err(e)=>return Err(e)}
