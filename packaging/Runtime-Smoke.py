@@ -60,9 +60,14 @@ def stop(process):
         os.killpg(process.pid, signal.SIGKILL)
         process.wait(timeout=10)
 
-def run_case(safe, attempt=1):
+def log_path(safe, attempt=1, offline=False):
     label = "safe" if safe else "normal"
-    path = EVIDENCE / (label + ("" if attempt == 1 else f"-attempt-{attempt}") + ".log")
+    suffix = "-offline" if offline else ("" if attempt == 1 else f"-attempt-{attempt}")
+    return EVIDENCE / (label + suffix + ".log")
+
+def run_case(safe, attempt=1, offline=False):
+    label = "safe" if safe else "normal"
+    path = log_path(safe, attempt, offline)
     env = os.environ.copy()
     env["LIBGL_ALWAYS_SOFTWARE"] = "1"
     env["ALSOFT_DRIVERS"] = "null"
@@ -81,7 +86,7 @@ def run_case(safe, attempt=1):
     options.write_text("\n".join(existing + ["onboardAccessibility:false"]) + "\n", encoding="utf-8")
     with path.open("wb") as out:
         proc = subprocess.Popen(
-            ["gradle", "-p", str(CORE), "--no-daemon", "--console=plain", "-Pmc="+MC, "-Pyarn="+YARN, "-PjavaMajor=21", "runClient"],
+            ["gradle", "-p", str(CORE), "--no-daemon", "--console=plain", "--max-workers=2", *(["--offline"] if offline else []), "-Pmc="+MC, "-Pyarn="+YARN, "-PjavaMajor=21", "runClient"],
             env=env, stdout=out, stderr=subprocess.STDOUT, start_new_session=True,
         )
         try:
@@ -147,14 +152,30 @@ def dependency_failure(log):
                 "Failed download after 3 attempts",
             )))
 
+def offline_cache_miss(log):
+    return ("BUILD FAILED" in log and not ready(log) and not fatal(log) and
+            ("available for offline mode" in log or
+             "not available in offline mode" in log or
+             "Cannot access" in log and "offline mode" in log or
+             dependency_failure(log)))
+
 def run_with_dependency_retry(safe):
-    label = "safe" if safe else "normal"
+    # Gradle caches come from the normal setup-gradle action. Try a complete
+    # offline client first; a cache miss falls back to the original online
+    # path. Actual client failures never count as a cache miss or a pass.
+    try:
+        run_case(safe, offline=True)
+        return
+    except RuntimeError:
+        if not offline_cache_miss(read_tail(log_path(safe, offline=True))):
+            raise
+        print("Offline dependencies incomplete; switching to bounded online retry", flush=True)
     for attempt in range(1, 5):
         try:
             run_case(safe, attempt)
             return
         except RuntimeError:
-            path = EVIDENCE / (label + ("" if attempt == 1 else f"-attempt-{attempt}") + ".log")
+            path = log_path(safe, attempt)
             if attempt == 4 or not dependency_failure(read_tail(path)):
                 raise
             # Respect upstream rate limits; do not immediately repeat a burst.
@@ -169,6 +190,13 @@ class RecognitionTests(unittest.TestCase):
         self.assertFalse(dependency_failure("IllegalClassLoadError\nReceived status code 429\nBUILD FAILED"))
         self.assertFalse(dependency_failure("BUILD FAILED"))
         self.assertFalse(dependency_failure("Received status code 429"))
+    def test_offline_cache_miss(self):
+        self.assertTrue(offline_cache_miss("No cached version available for offline mode\nBUILD FAILED"))
+        self.assertTrue(offline_cache_miss("Could not resolve all artifacts for configuration 'classpath'\nBUILD FAILED"))
+        self.assertFalse(offline_cache_miss("IllegalClassLoadError\nNo cached version available for offline mode\nBUILD FAILED"))
+        self.assertFalse(offline_cache_miss("BUILD FAILED"))
+        self.assertFalse(offline_cache_miss("Reloading ResourceManager\nCreated: blocks atlas\nNo cached version available for offline mode\nBUILD FAILED"))
+
     def test_crash_and_warning(self):
         self.assertTrue(fatal("Caused by: IllegalClassLoadError: ordinary class in mixin package"))
         self.assertFalse(fatal("WARN Error loading optional compatibility class"))
