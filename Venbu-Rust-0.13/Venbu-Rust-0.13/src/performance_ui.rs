@@ -2,13 +2,13 @@
 use super::{App,egui,tr,benchmark,performance,ui_shell};
 use std::{path::PathBuf,sync::mpsc,time::Duration};
 #[derive(Clone,Debug,PartialEq,Eq)]
-struct Context{dir:PathBuf,mc:String,key:String,manual:Option<u32>}
+struct Context{dir:PathBuf,mc:String,key:String,ram_limit:u32,smart:bool}
 struct Snapshot{available:u32,total:u32,mods:usize,plan:performance::Plan,report:Result<benchmark::Report,String>,history:Vec<benchmark::SessionRecord>}
 #[derive(Default)]
 pub struct State{pending:Option<(Context,mpsc::Receiver<Snapshot>)>,snapshot:Option<(Context,Snapshot)>}
 fn capture(c:&Context)->Snapshot{
  let(total,available)=performance::memory();let mods=performance::mod_count(&c.dir);
- Snapshot{available,total,mods,plan:performance::plan(total,available,mods,c.manual,false),report:benchmark::report(&c.dir),history:benchmark::history_for(&c.dir,&super::base().join("benchmark-history"))}
+ Snapshot{available,total,mods,plan:performance::configured_plan(total,available,mods,c.ram_limit,c.smart,false),report:benchmark::report(&c.dir),history:benchmark::history_for(&c.dir,&super::base().join("benchmark-history"))}
 }
 fn plot(ui:&mut egui::Ui,label:&str,data:&[(f64,f64)],index:usize){
  let height=130.;let width=ui.available_width().max(1.);
@@ -30,7 +30,7 @@ fn plot(ui:&mut egui::Ui,label:&str,data:&[(f64,f64)],index:usize){
  if let Some(pos)=response.hover_pos().filter(|pos|r.contains(*pos)){if !data.is_empty(){let i=(((pos.x-r.left())/r.width()).clamp(0.,1.)*(data.len().saturating_sub(1) as f32)).round() as usize;let at=point(i,value(&data[i]));p.with_clip_rect(r).line_segment([egui::pos2(at.x,r.top()),egui::pos2(at.x,r.bottom())],egui::Stroke::new(1.,ui_shell::MUTED));p.circle_filled(at,3.5,stroke.color);response.on_hover_text(format!("#{} · {}: {:.2}",i+1,label,value(&data[i])));}}
 }
 pub fn show(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context){
- let current=Context{dir:app.cfg.active(),mc:app.cfg.mc.clone(),key:app.cfg.key(),manual:if app.cfg.smart_ram{None}else{Some(app.cfg.ram)}};
+ let current=Context{dir:app.cfg.active(),mc:app.cfg.mc.clone(),key:app.cfg.key(),ram_limit:app.cfg.ram,smart:app.cfg.smart_ram};
  let idle=app.import_idle()&&app.mod_scan.is_none();
  let state=&mut app.performance_view;
  if state.snapshot.as_ref().is_some_and(|(c,_)|c!=&current){state.snapshot=None;}
@@ -64,6 +64,6 @@ pub fn show(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context){
 }
 
 #[cfg(test)]pub(crate) fn populate_test(app:&mut App){
- let current=Context{dir:app.cfg.active(),mc:app.cfg.mc.clone(),key:app.cfg.key(),manual:if app.cfg.smart_ram{None}else{Some(app.cfg.ram)}};
- app.performance_view.snapshot=Some((current,Snapshot{available:18,total:32,mods:30,plan:performance::plan(32,18,30,None,false),report:Ok(benchmark::Report{current:vec![(120.,8.3),(110.,9.1),(160.,6.25)],previous:vec![(100.,10.)],summary:"Synthetic layout fixture only — not benchmark evidence.".into()}),history:vec![]}));
+ let current=Context{dir:app.cfg.active(),mc:app.cfg.mc.clone(),key:app.cfg.key(),ram_limit:app.cfg.ram,smart:app.cfg.smart_ram};
+ app.performance_view.snapshot=Some((current,Snapshot{available:18,total:32,mods:30,plan:performance::configured_plan(32,18,30,4,true,false),report:Ok(benchmark::Report{current:vec![(120.,8.3),(110.,9.1),(160.,6.25)],previous:vec![(100.,10.)],summary:"Synthetic layout fixture only — not benchmark evidence.".into()}),history:vec![]}));
 }

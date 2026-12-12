@@ -448,7 +448,7 @@ impl App{
   ui_shell::panel(ui,|ui|{
    ui.heading(tr("Pamięć RAM"));
    let mut changed=ui.checkbox(&mut self.cfg.smart_ram,tr("Automatycznie dobieraj RAM")).changed();
-   ui.label(tr("RAM GB"));centered_control(ui,|ui|{ui.spacing_mut().slider_width=250.;let response=ui.add_enabled(!self.cfg.smart_ram,egui::Slider::new(&mut self.cfg.ram,2..=16));changed|=response.drag_stopped()||response.changed()&&!response.dragged();});
+   ui.label(tr("Maksymalna sterta JVM (GB)"));centered_control(ui,|ui|{ui.spacing_mut().slider_width=250.;let response=ui.add(egui::Slider::new(&mut self.cfg.ram,2..=16));changed|=response.drag_stopped()||response.changed()&&!response.dragged();});
    if changed{self.save();}
   });
   ui.add_space(12.);performance_ui::show(self,ui,ctx);
@@ -483,7 +483,7 @@ if ui.add_enabled(self.work.is_none(),egui::Checkbox::new(&mut self.cfg.remember
 if self.cfg.remember_accounts&&self.account.as_ref().is_some_and(|a|!a.renewable()){ui.small(tr("Zaloguj się ponownie, aby włączyć automatyczne odnawianie."));}
 if ui.add_enabled(self.session_idle()&&self.mod_scan.is_none()&&!self.cfg.client_id.trim().is_empty(),egui::Button::new(if self.account.is_some(){tr("Dodaj konto Microsoft")}else{tr("Zaloguj Microsoft")}).min_size(egui::vec2(260.,42.))).clicked(){self.begin_microsoft_login(ctx);}
 if !self.accounts.is_empty(){ui.menu_button(tr("Konta"),|ui|{for account in self.accounts.clone().into_iter().filter(|a|!a.expired()||a.renewable()){if ui.add_enabled(self.work.is_none(),egui::Button::new(&account.name)).clicked(){self.accounts.retain(|a|a.uuid!=account.uuid);self.accounts.insert(0,account.clone());self.account=Some(account);self.next_refresh=std::time::Instant::now();self.persist_accounts();}}});}
-ui.add_space(8.);ui.separator();ui.heading(tr("Wydajność"));centered_control(ui,|ui|{egui::ComboBox::from_id_salt("Profil").width(240.).selected_text([tr("Najwięcej FPS"),tr("Rywalizacja"),tr("Zbalansowany"),tr("Własny")][self.cfg.profile.min(3)]).show_ui(ui,|ui|{for(i,t)in [tr("Najwięcej FPS"),tr("Rywalizacja"),tr("Zbalansowany"),tr("Własny")].iter().enumerate(){ui.selectable_value(&mut self.cfg.profile,i,*t);}});});ui.label(if self.cfg.smart_ram{tr("RAM: automatycznie").into()}else{format!("RAM: {} GB",self.cfg.ram)});if self.cfg.fabric||self.cfg.quilt||self.cfg.forge||self.cfg.neo{ui.label("Venbu FPS Pack · automatyczny");}else{ui.label("Vanilla · bez paczki modów FPS");}
+ui.add_space(8.);ui.separator();ui.heading(tr("Wydajność"));centered_control(ui,|ui|{egui::ComboBox::from_id_salt("Profil").width(240.).selected_text([tr("Najwięcej FPS"),tr("Rywalizacja"),tr("Zbalansowany"),tr("Własny")][self.cfg.profile.min(3)]).show_ui(ui,|ui|{for(i,t)in [tr("Najwięcej FPS"),tr("Rywalizacja"),tr("Zbalansowany"),tr("Własny")].iter().enumerate(){ui.selectable_value(&mut self.cfg.profile,i,*t);}});});ui.label(if self.cfg.smart_ram{format!("{} · ≤ {} GB",tr("RAM: automatycznie"),self.cfg.ram)}else{format!("RAM: {} GB",self.cfg.ram)});if self.cfg.fabric||self.cfg.quilt||self.cfg.forge||self.cfg.neo{ui.label("Venbu FPS Pack · automatyczny");}else{ui.label("Vanilla · bez paczki modów FPS");}
 });
  });
  if before!=self.cfg.key()||before_profile!=self.cfg.profile{self.reset_mods();self.save();}

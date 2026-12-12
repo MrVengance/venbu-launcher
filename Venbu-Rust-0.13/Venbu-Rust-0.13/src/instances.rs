@@ -183,6 +183,31 @@ pub fn apply_pending_mods(dir:&Path,mc:&str,loader:&str)->R<usize>{
 }
 
 fn exists_checked(p:&Path)->R<bool>{match fs::symlink_metadata(p){Ok(_)=>Ok(true),Err(e) if e.kind()==io::ErrorKind::NotFound=>Ok(false),Err(e)=>Err(e)}}
+const IAS_STORE:&str="_IAS_ACCOUNTS_DO_NOT_SEND_TO_ANYONE";
+const IAS_BLOB:&str="accounts_v1.do_not_send_to_anyone";
+fn copy_ias_local(source:&Path,dest:&Path,files:&mut usize,bytes:&mut u64)->R<()>{
+ let root=source.join(IAS_STORE);
+ if !exists_checked(&root)?{return Ok(())}
+ // Only the documented storage for an active IAS mod in the selected instance.
+ let active=crate::mod_library::scan(source).map_err(|_|invalid("Nie można sprawdzić aktywnego moda IAS"))?.iter().any(|m|m.enabled&&m.ids.contains("ias")&&m.error.is_none());
+ if !active{return Ok(())}
+ if !safe(&root)?.is_dir(){return Err(invalid("Nieprawidłowy katalog IAS"))}
+ let hidden=root.join(".hidden");if !exists_checked(&hidden)?{return Ok(())}
+ if !safe(&hidden)?.is_dir(){return Err(invalid("Nieprawidłowy katalog IAS"))}
+ let blob=hidden.join(IAS_BLOB);if !exists_checked(&blob)?{return Ok(())}
+ let meta=safe(&blob)?;if !meta.is_file()||meta.len()>16*1024*1024{return Err(invalid("Nieprawidłowy lokalny zapis IAS"))}
+ let target=dest.join(IAS_STORE).join(".hidden");fs::create_dir_all(&target)?;
+ // Preserve the bytes exactly as IAS wrote them. No keys or account contents are inspected.
+ snapshot_copy(&blob,&target.join(IAS_BLOB),0,files,bytes).map_err(|_|invalid("Lokalny zapis IAS zmienił się podczas startu lub nie można go skopiować. Ponów GRAJ+."))?;
+ let shown=hidden.join("game_disclaimer_shown");
+ if exists_checked(&shown)?{let m=safe(&shown)?;if m.is_file()&&m.len()<=1024{snapshot_copy(&shown,&target.join("game_disclaimer_shown"),0,files,bytes)?;}}
+ Ok(())
+}
+#[cfg(test)]mod ias_session_tests{use super::*;use std::io::Write;
+ fn ias_jar(dir:&Path){fs::create_dir_all(dir.join("mods")).unwrap();let f=fs::File::create(dir.join("mods/ias.jar")).unwrap();let mut z=zip::ZipWriter::new(f);z.start_file("fabric.mod.json",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(br#"{"schemaVersion":1,"id":"ias","version":"9.0.6","name":"IAS","depends":{"minecraft":"1.21.4"}}"#).unwrap();z.finish().unwrap();}
+ #[test]fn ias_store_is_local_only_and_independent(){let d=tempfile::tempdir().unwrap();let game=d.path().join("game");let hidden=game.join(IAS_STORE).join(".hidden");fs::create_dir_all(&hidden).unwrap();ias_jar(&game);fs::write(hidden.join(IAS_BLOB),b"synthetic opaque fixture").unwrap();fs::write(hidden.join("game_disclaimer_shown"),b"").unwrap();fs::write(hidden.join("unrelated.json"),b"exclude").unwrap();fs::write(game.join("accounts.json"),b"exclude").unwrap();let root=d.path().join("sessions");let a=clone_parallel(&game,&root).unwrap();let b=clone_parallel(&game,&root).unwrap();let rel=Path::new(IAS_STORE).join(".hidden");assert_eq!(fs::read(a.join(&rel).join(IAS_BLOB)).unwrap(),b"synthetic opaque fixture");assert!(b.join(&rel).join("game_disclaimer_shown").is_file());assert!(!a.join(&rel).join("unrelated.json").exists());assert!(!a.join("accounts.json").exists());fs::write(a.join(&rel).join(IAS_BLOB),b"changed").unwrap();assert_eq!(fs::read(hidden.join(IAS_BLOB)).unwrap(),b"synthetic opaque fixture");assert_eq!(fs::read(b.join(&rel).join(IAS_BLOB)).unwrap(),b"synthetic opaque fixture");let snap=snapshot(&game,&d.path().join("backups")).unwrap();assert!(!snap.join(IAS_STORE).exists());}
+ #[test]fn no_active_ias_means_no_account_copy(){let d=tempfile::tempdir().unwrap();let game=d.path().join("game");let hidden=game.join(IAS_STORE).join(".hidden");fs::create_dir_all(&hidden).unwrap();fs::write(hidden.join(IAS_BLOB),b"synthetic").unwrap();let a=clone_parallel(&game,&d.path().join("sessions")).unwrap();assert!(!a.join(IAS_STORE).exists());}
+}
 pub fn clone_parallel(source:&Path,root:&Path)->R<PathBuf>{
  if !safe(source)?.is_dir(){return Err(invalid("Nieprawidłowa instancja źródłowa"))}
  let source=source.canonicalize()?;
@@ -217,7 +242,8 @@ pub fn clone_parallel(source:&Path,root:&Path)->R<PathBuf>{
    }
   }
  }
- fs::write(stage.path().join("venbu-session.txt"),format!("Independent local session. Files: {files}\nBytes: {bytes}\nWorlds, logs and account data are not copied. No automatic merge or deletion.\n"))?;
+ copy_ias_local(&source,stage.path(),&mut files,&mut bytes)?;
+ fs::write(stage.path().join("venbu-session.txt"),format!("Independent local session. Files: {files}\\nBytes: {bytes}\\nWorlds, logs and launcher account data are not copied. If IAS is active, its private local store may be present. Never share this folder. No automatic merge or deletion.\\n"))?;
  Ok(stage.keep())
 }
 #[cfg(test)]mod parallel_copy_tests{use super::*;#[test]fn independent_session_preserves_active_files_and_excludes_live_state(){let d=tempfile::tempdir().unwrap();let source=d.path().join("game");fs::create_dir_all(source.join("mods/archived")).unwrap();fs::create_dir_all(source.join("saves/live")).unwrap();fs::create_dir_all(source.join("config")).unwrap();fs::write(source.join("mods/test.jar"),b"mod").unwrap();fs::write(source.join("mods/off.jar.disabled"),b"disabled").unwrap();fs::write(source.join("mods/archived/old.jar"),b"archive").unwrap();fs::write(source.join("config/settings.json"),b"{}").unwrap();fs::write(source.join("options.txt"),b"original").unwrap();fs::write(source.join("saves/live/level.dat"),b"world").unwrap();fs::write(source.join("venbu-game.log"),b"log").unwrap();fs::write(source.join("venbu-game-process.json"),b"pid").unwrap();fs::write(source.join("accounts.json"),b"secret").unwrap();let root=d.path().join("sessions");let a=clone_parallel(&source,&root).unwrap();let b=clone_parallel(&source,&root).unwrap();assert_ne!(a,b);for p in [&a,&b]{assert_eq!(fs::read(p.join("mods/test.jar")).unwrap(),b"mod");assert!(p.join("mods/off.jar.disabled").is_file());assert!(p.join("config/settings.json").is_file());for n in ["saves","mods/archived","venbu-game.log","venbu-game-process.json","accounts.json"]{assert!(!p.join(n).exists());}}fs::write(a.join("options.txt"),b"changed").unwrap();assert_eq!(fs::read(source.join("options.txt")).unwrap(),b"original");assert_eq!(fs::read(b.join("options.txt")).unwrap(),b"original");assert!(clone_parallel(&source,&source.join("sessions")).is_err());}}

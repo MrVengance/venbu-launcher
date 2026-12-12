@@ -10,6 +10,7 @@ impl Language{
 thread_local!{static CURRENT:std::cell::Cell<Language>=const{std::cell::Cell::new(Language::En)};}
 pub fn set(lang:Language){CURRENT.with(|v|v.set(lang));}
 pub fn tr(key:&str)->&str{let lang=CURRENT.with(|v|v.get());if lang==Language::Pl{return key}let row=match key{
+ "Maksymalna sterta JVM (GB)"=>["Maximum JVM heap (GB)","Maximaler JVM-Heap (GB)","Tas JVM maximal (Go)","Heap JVM máximo (GB)","Heap JVM massimo (GB)","Heap JVM máximo (GB)","Azami JVM heap (GB)"],
  "Aktywne sesje"=>["Active sessions","Aktive Sitzungen","Sessions actives","Sesiones activas","Sessioni attive","Sessões ativas","Etkin oturumlar"],
  "Folder sesji"=>["Session folder","Sitzungsordner","Dossier de session","Carpeta de sesión","Cartella sessione","Pasta da sessão","Oturum klasörü"],
  "GRAJ +"=>["PLAY +","SPIELEN +","JOUER +","JUGAR +","GIOCA +","JOGAR +","OYNA +"],

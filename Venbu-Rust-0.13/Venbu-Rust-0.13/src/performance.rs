@@ -2,16 +2,24 @@ use std::{fs,path::Path,collections::BTreeMap};
 #[derive(Debug,Clone)]
 pub struct Plan {pub ram:u32,pub initial:u32,pub collector:&'static str}
 pub fn plan(total:u32,available:u32,mods:usize,manual:Option<u32>,zgc:bool)->Plan {
- let target=match mods {0..=25=>4,26..=80=>5,81..=160=>6,161..=300=>8,_=>10};
+ let target=match mods {0..=40=>2,41..=80=>3,81..=160=>4,161..=300=>6,_=>8};
  let available=available.min(total);
  // Protect OS headroom on larger machines as well, without overallocating heap.
  let reserve=(total/8).clamp(2,8).max(if available<8{3}else{2});
  let cap=(total/2).min(available.saturating_sub(reserve)).clamp(2,16);
- let auto_target=if total>=24&&mods>=81&&available>=18{target+1}else{target};
- let auto_target=if available<=4{2}else if available<=6{auto_target.min(3)}else{auto_target};
+ let auto_target=if available<=4{2}else if available<=6{target.min(3)}else{target};
  let ram=manual.unwrap_or(auto_target).clamp(2,cap);
  Plan{ram,initial:if ram>=12&&available>=24&&mods>=300{3}else if ram>=6&&available>=12{2}else{1},collector:if zgc&&ram>=4{"ZGC"}else{"G1"}}
 }
+// The configured RAM is an upper bound even when automatic sizing is enabled.
+pub fn configured_plan(total:u32,available:u32,mods:usize,limit:u32,smart:bool,zgc:bool)->Plan{
+ if !smart{return plan(total,available,mods,Some(limit),zgc)}
+ let target=plan(total,available,mods,None,zgc).ram.min(limit.clamp(2,16));
+ let mut p=plan(total,available,mods,Some(target),zgc);
+ p.initial=1;
+ p
+}
+#[cfg(test)]mod configured_memory_tests{use super::*;#[test]fn smart_respects_user_limit_and_avoids_large_heap_for_light_clients(){assert_eq!(configured_plan(32,24,20,4,true,false).ram,2);assert_eq!(configured_plan(32,24,120,2,true,false).ram,2);assert_eq!(configured_plan(32,24,120,4,true,false).ram,4);assert_eq!(configured_plan(32,24,350,4,true,false).ram,4);assert_eq!(configured_plan(32,24,350,8,true,false).initial,1);assert_eq!(configured_plan(32,24,20,7,false,false).ram,7);assert_eq!(configured_plan(32,5,350,16,true,false).ram,2);}}
 pub fn memory()->(u32,u32){
  #[cfg(windows)] {use std::mem::size_of; #[repr(C)] struct Status{length:u32,load:u32,total:u64,available:u64,page_total:u64,page_available:u64,virtual_total:u64,virtual_available:u64,extended:u64}
  #[link(name="kernel32")] extern "system" {fn GlobalMemoryStatusEx(s:*mut Status)->i32;}
@@ -39,7 +47,7 @@ pub fn audit(dir:&Path)->Vec<String>{
  }
  for(id,files)in ids{if files.len()>1{issues.push(format!("Duplikat {id}: {}",files.join(", ")))}}issues
 }
-#[cfg(test)] mod tests{use super::*;#[test]fn typical(){assert_eq!(plan(32,24,20,None,false).ram,4);assert_eq!(plan(32,24,180,None,false).ram,9);}#[test]fn cap(){assert_eq!(plan(8,4,300,Some(16),false).ram,2);}}
+#[cfg(test)] mod tests{use super::*;#[test]fn typical(){assert_eq!(plan(32,24,20,None,false).ram,2);assert_eq!(plan(32,24,180,None,false).ram,6);}#[test]fn cap(){assert_eq!(plan(8,4,300,Some(16),false).ram,2);}}
 
 pub fn logical_cpus()->usize{std::thread::available_parallelism().map(|n|n.get()).unwrap_or(4)}
 // Network and disk contention limit: no more than 12 concurrent downloads.
@@ -68,7 +76,7 @@ pub fn hardware_summary()->String{
 
 #[cfg(test)]mod polish_tests{use super::*;#[test]fn cap_handles_inconsistent_memory_reading(){assert_eq!(plan(8,99,300,None,false).ram,4);assert_eq!(plan(32,5,300,None,false).ram,2);}}
 
-#[cfg(test)]mod collector_plan_tests{use super::*;#[test]fn low_heap_uses_g1(){assert_eq!(plan(8,4,0,None,true).collector,"G1");assert_eq!(plan(32,24,0,None,true).collector,"ZGC");}}
+#[cfg(test)]mod collector_plan_tests{use super::*;#[test]fn low_heap_uses_g1(){assert_eq!(plan(8,4,0,None,true).collector,"G1");assert_eq!(plan(32,24,0,None,true).collector,"G1");assert_eq!(plan(32,24,100,None,true).collector,"ZGC");}}
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize,serde::Deserialize)]
 #[serde(default)]
