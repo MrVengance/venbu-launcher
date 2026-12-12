@@ -38,7 +38,7 @@ pub fn monitor(mut child:Child,dir:PathBuf)->std::sync::mpsc::Receiver<GameExit>
   let _=write_status(&dir,"Game process running");
   let pid=child.id();let mut hung=false;let mut next_diagnostic=Instant::now();
   loop{
-   match child.try_wait(){Ok(Some(code))=>{if code.success(){let _=record_clean_session(&dir,&log);}let _=write_status(&dir,if code.success(){"Game exited normally"}else{"Game exited with an error. Check diagnostics."});let _=tx.send(Ok(code.success()));break},Err(e)=>{let _=tx.send(Err(e.to_string()));break},_=>{}}
+   match child.try_wait(){Ok(Some(code))=>{let _=clear_exited_game(&child,&dir);if code.success(){let _=record_clean_session(&dir,&log);}let _=write_status(&dir,if code.success(){"Game exited normally"}else{"Game exited with an error. Check diagnostics."});let _=tx.send(Ok(code.success()));break},Err(e)=>{let _=tx.send(Err(e.to_string()));break},_=>{}}
    if Instant::now()>=next_diagnostic{next_diagnostic=Instant::now()+Duration::from_secs(5);
    let is_hung=window_hung(pid);
    if is_hung!=hung{hung=is_hung;let _=write_status(&dir,if hung{"Windows reports an unresponsive game window. No process was terminated."}else{"Game process running"});}
@@ -137,47 +137,117 @@ pub fn clean_partial_cache(runtime:&Path)->R<String>{
 #[cfg(windows)]mod game_identity{
  use super::*;
  use std::{ffi::c_void,os::windows::io::AsRawHandle,io::{Read,Write}};
+ const QUERY:u32=0x1000;
+ const SYNCHRONIZE:u32=0x100000;
  #[repr(C)]struct FileTime{low:u32,high:u32}
+ #[repr(C)]struct ProcessEntry{size:u32,usage:u32,pid:u32,heap:usize,module:u32,threads:u32,parent:u32,priority:i32,flags:u32,exe:[u16;260]}
  #[link(name="kernel32")]extern "system"{
   fn GetProcessTimes(process:*mut c_void,creation:*mut FileTime,exit:*mut FileTime,kernel:*mut FileTime,user:*mut FileTime)->i32;
   fn OpenProcess(access:u32,inherit:i32,pid:u32)->*mut c_void;
   fn WaitForSingleObject(handle:*mut c_void,millis:u32)->u32;
+  fn GetExitCodeProcess(handle:*mut c_void,code:*mut u32)->i32;
+  fn QueryFullProcessImageNameW(handle:*mut c_void,flags:u32,name:*mut u16,size:*mut u32)->i32;
+  fn CreateToolhelp32Snapshot(flags:u32,pid:u32)->*mut c_void;
+  fn Process32FirstW(snapshot:*mut c_void,entry:*mut ProcessEntry)->i32;
+  fn Process32NextW(snapshot:*mut c_void,entry:*mut ProcessEntry)->i32;
   fn CloseHandle(handle:*mut c_void)->i32;
  }
+ struct Handle(*mut c_void);
+ impl Drop for Handle{fn drop(&mut self){unsafe{CloseHandle(self.0);}}}
+ fn open(pid:u32,rights:u32)->io::Result<Handle>{let h=unsafe{OpenProcess(rights,0,pid)};if h.is_null(){Err(io::Error::last_os_error())}else{Ok(Handle(h))}}
  fn created(handle:*mut c_void)->io::Result<u64>{
   let mut c=FileTime{low:0,high:0};let mut e=FileTime{low:0,high:0};let mut k=FileTime{low:0,high:0};let mut u=FileTime{low:0,high:0};
   if unsafe{GetProcessTimes(handle,&mut c,&mut e,&mut k,&mut u)}==0{return Err(io::Error::last_os_error())}
   Ok((u64::from(c.high)<<32)|u64::from(c.low))
  }
- #[derive(serde::Serialize,serde::Deserialize)]struct Identity{pid:u32,created:u64}
+ fn image_name(handle:*mut c_void)->io::Result<String>{
+  let mut name=vec![0u16;32768];let mut len=name.len() as u32;
+  if unsafe{QueryFullProcessImageNameW(handle,0,name.as_mut_ptr(),&mut len)}==0{return Err(io::Error::last_os_error())}
+  let path=String::from_utf16_lossy(&name[..len as usize]);path.rsplit(['\\','/']).next().filter(|n|!n.is_empty()).map(str::to_owned).ok_or_else(||io::Error::new(io::ErrorKind::InvalidData,"Missing process image"))
+ }
+ #[derive(serde::Serialize,serde::Deserialize,PartialEq,Eq,Debug)]struct Identity{pid:u32,created:u64,#[serde(default)]image:Option<String>}
  fn marker(dir:&Path)->PathBuf{dir.join("venbu-game-process.json")}
+ fn read_identity(dir:&Path)->R<Option<Identity>>{
+  let path=marker(dir);
+  match fs::symlink_metadata(&path){Ok(_)=>{let meta=crate::mod_library::plain(&path)?;if !meta.is_file()||meta.len()>4096{return Err("Nieprawidłowy znacznik procesu Minecraft".into())}},Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(None),Err(e)=>return Err(e.into())}
+  let id:Identity=serde_json::from_reader(fs::File::open(&path)?.take(4096))?;
+  if id.pid==0||id.created==0||id.image.as_ref().is_some_and(|s|s.is_empty()||s.len()>260||s.contains(['\\','/'])){return Err("Nieprawidłowa tożsamość procesu gry".into())}
+  Ok(Some(id))
+ }
  pub fn record(child:&Child,dir:&Path)->R<()>{
-  let id=Identity{pid:child.id(),created:created(child.as_raw_handle().cast())?};
+  let handle=child.as_raw_handle().cast();
+  let id=Identity{pid:child.id(),created:created(handle)?,image:Some(image_name(handle)?)};
   let mut tmp=tempfile::NamedTempFile::new_in(dir)?;serde_json::to_writer(&mut tmp,&id)?;tmp.flush()?;tmp.as_file().sync_all()?;tmp.persist(marker(dir))?;Ok(())
  }
- pub fn ensure_stopped(dir:&Path)->R<()>{
-  let path=marker(dir);
-  match fs::symlink_metadata(&path){Ok(_)=>{if !crate::mod_library::plain(&path)?.is_file(){return Err("Nieprawidłowy znacznik procesu Minecraft".into())}},Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(()),Err(e)=>return Err(e.into())}
-  let id:Identity=serde_json::from_reader(fs::File::open(&path)?.take(4096))?;
-  if id.pid==0||id.created==0{return Err("Nieprawidłowa tożsamość procesu gry".into())}
-  let handle=unsafe{OpenProcess(0x00101000,0,id.pid)};
-  if handle.is_null(){let e=io::Error::last_os_error();if e.raw_os_error()!=Some(87){return Err(format!("Nie można sprawdzić poprzedniego procesu Minecraft: {e}").into())}}
-  else{
-   struct Handle(*mut c_void);impl Drop for Handle{fn drop(&mut self){unsafe{CloseHandle(self.0);}}}
-   let h=Handle(handle);
-   if created(h.0)?==id.created{
-    match unsafe{WaitForSingleObject(h.0,0)}{
-     0=>{},258=>return Err(format!("Minecraft tej instancji nadal działa (PID {}). Zamknij poprzednią grę przed kolejnym startem.",id.pid).into()),_=>return Err(io::Error::last_os_error().into())
-    }
-   }
-  }
-  fs::remove_file(path)?;Ok(())
+ fn clear_if_same(dir:&Path,id:&Identity)->R<()>{
+  if read_identity(dir)?.as_ref()==Some(id){match fs::remove_file(marker(dir)){Ok(_)=>{},Err(e) if e.kind()==io::ErrorKind::NotFound=>{},Err(e)=>return Err(e.into())}}
+  Ok(())
  }
- #[cfg(test)]mod tests{use super::*;#[test]fn tracks_exact_live_child_and_clears_after_exit(){let d=tempfile::tempdir().unwrap();let mut child=std::process::Command::new("cmd.exe").args(["/D","/C","ping -n 8 127.0.0.1 >nul"]).spawn().unwrap();record(&child,d.path()).unwrap();assert!(ensure_stopped(d.path()).is_err());child.kill().unwrap();child.wait().unwrap();assert!(ensure_stopped(d.path()).is_ok());assert!(!marker(d.path()).exists());}}
+ // The Child handle proves identity and exit even after a ten-hour session.
+ // Remove only this child's marker before signaling the launcher.
+ pub fn clear_exited(child:&Child,dir:&Path)->R<()>{
+  let handle=child.as_raw_handle().cast();
+  if unsafe{WaitForSingleObject(handle,0)}!=0{return Ok(())}
+  if let Some(id)=read_identity(dir)?{if id.pid==child.id()&&id.created==created(handle)?{clear_if_same(dir,&id)?;}}
+  Ok(())
+ }
+ fn snapshot_image(pid:u32)->io::Result<Option<String>>{
+  let h=unsafe{CreateToolhelp32Snapshot(2,0)};
+  if h as isize == -1{return Err(io::Error::last_os_error())}
+  let snapshot=Handle(h);
+  let mut row:ProcessEntry=unsafe{std::mem::zeroed()};row.size=std::mem::size_of::<ProcessEntry>() as u32;
+  let mut ok=unsafe{Process32FirstW(snapshot.0,&mut row)};
+  loop{
+   if ok==0{let e=io::Error::last_os_error();return if e.raw_os_error()==Some(18){Ok(None)}else{Err(e)}}
+   if row.pid==pid{let len=row.exe.iter().position(|c|*c==0).unwrap_or(row.exe.len());if len==0{return Err(io::Error::new(io::ErrorKind::InvalidData,"Empty process image"))}return Ok(Some(String::from_utf16_lossy(&row.exe[..len])))}
+   ok=unsafe{Process32NextW(snapshot.0,&mut row)};
+  }
+ }
+ fn snapshot_proves_stale(id:&Identity,observed:Option<&str>)->bool{
+  // Legacy Venbu game markers were only written for java.exe. Keep both
+  // conventional JVM names as possible matches; never unlock an inaccessible JVM.
+  match observed{None=>true,Some(name)=>match &id.image{Some(expected)=>!name.eq_ignore_ascii_case(expected),None=>!name.eq_ignore_ascii_case("java.exe")&&!name.eq_ignore_ascii_case("javaw.exe")}}
+ }
+ fn active_error(id:&Identity)->Box<dyn std::error::Error>{format!("Minecraft tej instancji nadal działa (PID {}). Zamknij poprzednią grę przed kolejnym startem.",id.pid).into()}
+ pub fn ensure_stopped(dir:&Path)->R<()>{
+  let Some(id)=read_identity(dir)? else{return Ok(())};
+  match open(id.pid,QUERY|SYNCHRONIZE){
+   Ok(h)=>{
+    if created(h.0)?==id.created{match unsafe{WaitForSingleObject(h.0,0)}{0=>{},258=>return Err(active_error(&id)),_=>return Err(io::Error::last_os_error().into())}}
+   },
+   Err(e) if e.raw_os_error()==Some(87)=>{},
+   Err(e) if e.raw_os_error()==Some(5)=>{
+    // A reduced-rights query can still establish a reused PID.
+    match open(id.pid,QUERY){
+     Ok(h)=>{
+      if created(h.0)?==id.created{
+       let mut code=259;
+       if unsafe{GetExitCodeProcess(h.0,&mut code)}==0{return Err(io::Error::last_os_error().into())}
+       if code==259{return Err(active_error(&id))}
+      }
+     },
+     Err(q) if q.raw_os_error()==Some(87)=>{},
+     Err(q) if q.raw_os_error()==Some(5)=>{
+      let observed=snapshot_image(id.pid)?;
+      if !snapshot_proves_stale(&id,observed.as_deref()){return Err(format!("Nie można potwierdzić zakończenia poprzedniego procesu Java (PID {}). Zamknij poprzednią grę; nie usuwaj blokady aktywnej instancji.",id.pid).into())}
+     },
+     Err(q)=>return Err(q.into())
+    }
+   },
+   Err(e)=>return Err(format!("Nie można sprawdzić poprzedniego procesu Minecraft: {e}").into())
+  }
+  clear_if_same(dir,&id)
+ }
+ #[cfg(test)]mod tests{use super::*;
+  #[test]fn tracks_exact_live_child_and_clears_after_exit(){let d=tempfile::tempdir().unwrap();let mut child=std::process::Command::new("cmd.exe").args(["/D","/C","ping -n 8 127.0.0.1 >nul"]).spawn().unwrap();record(&child,d.path()).unwrap();assert!(ensure_stopped(d.path()).is_err());assert!(snapshot_image(child.id()).unwrap().is_some());clear_exited(&child,d.path()).unwrap();assert!(marker(d.path()).exists());child.kill().unwrap();child.wait().unwrap();clear_exited(&child,d.path()).unwrap();assert!(!marker(d.path()).exists());assert!(ensure_stopped(d.path()).is_ok());}
+  #[test]fn stale_pid_and_legacy_access_denied(){let id:Identity=serde_json::from_str(r#"{"pid":4,"created":1}"#).unwrap();assert!(snapshot_proves_stale(&id,Some("System")));assert!(snapshot_proves_stale(&id,None));assert!(!snapshot_proves_stale(&id,Some("JAVA.EXE")));assert!(!snapshot_proves_stale(&id,Some("javaw.exe")));let d=tempfile::tempdir().unwrap();fs::write(marker(d.path()),serde_json::to_vec(&id).unwrap()).unwrap();ensure_stopped(d.path()).unwrap();assert!(!marker(d.path()).exists());}
+  #[test]fn reused_pid_never_treated_as_original(){let d=tempfile::tempdir().unwrap();let mut child=std::process::Command::new("cmd.exe").args(["/D","/C","ping -n 8 127.0.0.1 >nul"]).spawn().unwrap();let id=Identity{pid:child.id(),created:1,image:Some("java.exe".into())};fs::write(marker(d.path()),serde_json::to_vec(&id).unwrap()).unwrap();ensure_stopped(d.path()).unwrap();assert!(!marker(d.path()).exists());assert!(child.try_wait().unwrap().is_none());child.kill().unwrap();child.wait().unwrap();}
+ }
 }
-#[cfg(windows)]pub use game_identity::{record as record_game_process,ensure_stopped as ensure_game_stopped};
+#[cfg(windows)]pub use game_identity::{record as record_game_process,ensure_stopped as ensure_game_stopped,clear_exited as clear_exited_game};
 #[cfg(not(windows))]pub fn record_game_process(_: &Child,_:&Path)->R<()>{Ok(())}
 #[cfg(not(windows))]pub fn ensure_game_stopped(_:&Path)->R<()>{Ok(())}
+#[cfg(not(windows))]pub fn clear_exited_game(_: &Child,_:&Path)->R<()>{Ok(())}
 
 // Hide or restore only the top-level window owned by the exact Venbu process.
 // No foreign window or Minecraft process is affected.
