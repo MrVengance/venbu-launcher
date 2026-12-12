@@ -1,0 +1,109 @@
+name: Publish Venbu 3.1.2
+on:
+  push:
+    branches: ['release/3.1.2']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: publish-venbu-3.1.2
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'MrVengance/venbu-launcher'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: MrVengance/venbu-launcher
+      SOURCE_RUN: '48969251593'
+      SOURCE_SHA: '13393f301ad16e1ac9e5123e6770d1c3ab373241'
+      VERSION: '3.1.2'
+    steps:
+      - name: Require exact candidate and successful full CI
+        shell: bash
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 660); do
+            gh run view "$SOURCE_RUN" --repo "$REPO" --json status,conclusion,headSha,headBranch,workflowName,attempt > run.json
+            jq -e --arg sha "$SOURCE_SHA" '.headSha == $sha and .headBranch == "develop/3.1" and .workflowName == "Venbu Windows CI" and .attempt == 1' run.json >/dev/null
+            if [[ $(jq -r .status run.json) == completed ]]; then
+              jq -e '.conclusion == "success"' run.json >/dev/null
+              break
+            fi
+            sleep 10
+          done
+          jq -e '.status == "completed" and .conclusion == "success"' run.json >/dev/null
+          gh api "repos/$REPO/actions/runs/$SOURCE_RUN/jobs?per_page=100" > jobs.json
+          jq -e '.total_count == 16 and (.jobs | length == 16 and all(.[]; .conclusion == "success"))' jobs.json >/dev/null
+      - name: Retrieve tested artifacts
+        run: |
+          set -euo pipefail
+          gh run download "$SOURCE_RUN" --repo "$REPO" --name venbu-windows-installer --dir staged/installer
+          gh run download "$SOURCE_RUN" --repo "$REPO" --name venbu-release-ready --dir staged/portable
+          gh run download "$SOURCE_RUN" --repo "$REPO" --name venbu-candidate-evidence --dir staged/evidence
+      - name: Verify exact provenance and hashes
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, shutil
+          root = pathlib.Path("staged")
+          evidence = json.loads((root / "evidence/release-manifest.json").read_text(encoding="utf-8-sig"))
+          run = json.loads(pathlib.Path("run.json").read_text())
+          assert evidence["git_commit"] == os.environ["SOURCE_SHA"]
+          assert str(evidence["run_id"]) == os.environ["SOURCE_RUN"]
+          assert str(evidence["run_attempt"]) == str(run["attempt"])
+          assert evidence["channel"] == "candidate"
+          assert evidence["fabric_development_smoke_verified"] is True
+          smoke = json.loads((root / "evidence/runtime-smoke.json").read_text(encoding="utf-8-sig"))
+          expected = {"1.20.6", "1.21", "1.21.1", "1.21.2", "1.21.3", "1.21.4"}
+          assert isinstance(smoke, list) and len(smoke) == len(expected)
+          assert {row["mc"] for row in smoke} == expected
+          for row in smoke:
+              assert row["commit"] == os.environ["SOURCE_SHA"]
+              assert str(row["run_id"]) == os.environ["SOURCE_RUN"] and str(row["attempt"]) == str(run["attempt"])
+              assert all(row[k] is True for k in ("normal", "safe", "manager"))
+          exe = f"Venbu-Setup-{os.environ['VERSION']}-x64.exe"
+          zipname = "venbu-windows-x64.zip"
+          dest = pathlib.Path("verified-release")
+          dest.mkdir()
+          for folder, name in [("installer", exe), ("portable", zipname)]:
+              path = root / folder / name
+              assert path.is_file() and not path.is_symlink()
+              records = [a for a in evidence["artifacts"] if a["name"] == name]
+              assert len(records) == 1
+              digest = hashlib.file_digest(path.open("rb"), "sha256").hexdigest()
+              assert digest == records[0]["sha256"].lower()
+              assert path.stat().st_size == records[0]["bytes"]
+              shutil.copyfile(path, dest / name)
+              # Generate checksums from independently validated files.
+              (dest / (name + ".sha256")).write_text(f"{digest}  {name}\n", encoding="ascii")
+          shutil.copyfile(root / "evidence/release-manifest.json", dest / "release-manifest.json")
+          shutil.copyfile(root / "evidence/runtime-smoke.json", dest / "runtime-smoke.json")
+          PY
+      - name: Publish regular latest release
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          # Never overwrite existing releases or tags.
+          if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite." >&2
+            exit 1
+          fi
+          if gh api "repos/$REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo "Tag already exists; refusing to overwrite." >&2
+            exit 1
+          fi
+          cat > notes.md <<'EOF'
+          ## Venbu 3.1.2 — RAM and PLAY+ compatibility
+
+          - Smart RAM now respects the configured maximum JVM heap, starts with 1 GiB and uses lower automatic targets for light instances.
+          - RAM limit remains adjustable in automatic mode, and the performance preview uses the same calculation as game launch.
+          - PLAY+ preserves the active In-Game Account Switcher mod's local account store in an independent session. No decryption, export, network transfer or automatic merge is performed. Keep local session folders private.
+          - Retains the 3.1.1 process identity and window lifecycle fixes.
+
+          All 16 CI jobs passed for exact source commit 13393f301ad16e1ac9e5123e6770d1c3ab373241, run 48969251593. Includes synthetic RAM and IAS storage regression tests, Windows compilation, Fabric development runtime smoke, dependency audit and packaging. Installer and portable archive hashes are checked against the exact CI manifest before publication. JVM heap limits do not bound total process working set. Actual IAS account switching and memory use on the affected PC remain unverified. The installer remains unsigned. The previous v3.1.1 release is retained.
+          EOF
+          gh release create "$tag" --repo "$REPO" --target "$SOURCE_SHA" --draft --latest=false --title "Venbu 3.1.2" --notes-file notes.md verified-release/*
+          gh release edit "$tag" --repo "$REPO" --draft=false --prerelease=false --latest
+          gh api "repos/$REPO/releases/latest" | jq -e --arg tag "$tag" '.tag_name == $tag and .draft == false and .prerelease == false'
