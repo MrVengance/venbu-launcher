@@ -33,13 +33,21 @@ pub fn preflight(runtime:&Path,instance:&Path,playing:bool)->R<()>{
 pub type GameExit=Result<bool,String>;
 pub fn monitor(mut child:Child,dir:PathBuf)->std::sync::mpsc::Receiver<GameExit>{
  let(tx,rx)=std::sync::mpsc::channel();
+ let (send,commands)=std::sync::mpsc::sync_channel(2);
+ let item=Live{sample:None,pid:child.id(),dir:dir.clone(),since:Instant::now(),send};
+ if let Ok(mut list)=LIVE.lock(){list.push(item);}
  std::thread::spawn(move||{
   let log=dir.join("venbu-game.log");let mut last_len=None;let mut unchanged=Instant::now();let mut warned=false;
   let _=write_status(&dir,"Game process running");
   let pid=child.id();let mut hung=false;let mut next_diagnostic=Instant::now();
   loop{
    match child.try_wait(){Ok(Some(code))=>{let _=clear_exited_game(&child,&dir);if code.success(){let _=record_clean_session(&dir,&log);}let _=write_status(&dir,if code.success(){"Game exited normally"}else{"Game exited with an error. Check diagnostics."});let _=tx.send(Ok(code.success()));break},Err(e)=>{let _=tx.send(Err(e.to_string()));break},_=>{}}
+   if let Ok(close)=commands.try_recv(){window_action(pid,Some(close));}
    if Instant::now()>=next_diagnostic{next_diagnostic=Instant::now()+Duration::from_secs(5);
+   if fs::metadata(&log).ok().map(|m|m.len())!=last_len{
+    let sample=crate::benchmark::latest_game_sample(&log);
+    if let Ok(mut list)=LIVE.lock(){if let Some(row)=list.iter_mut().find(|r|r.pid==pid){row.sample=sample;}}
+   }
    let is_hung=window_hung(pid);
    if is_hung!=hung{hung=is_hung;let _=write_status(&dir,if hung{"Windows reports an unresponsive game window. No process was terminated."}else{"Game process running"});}
    let len=fs::metadata(&log).ok().map(|m|m.len());
@@ -48,6 +56,7 @@ pub fn monitor(mut child:Child,dir:PathBuf)->std::sync::mpsc::Receiver<GameExit>
    }
    std::thread::sleep(Duration::from_millis(500));
   }
+  if let Ok(mut list)=LIVE.lock(){list.retain(|v|v.pid!=pid);}
  });rx
 }
 fn record_clean_session(dir:&Path,log:&Path)->R<()>{use std::io::{BufRead,Read,Write};if !crate::mod_library::plain(log)?.is_file(){return Err("Invalid game log".into())}let mut reader=std::io::BufReader::new(fs::File::open(log)?.take(1024));let mut first=String::new();reader.read_line(&mut first)?;let key=first.trim_end().strip_prefix("VENBU_CONTEXT ").filter(|s|s.len()==40&&s.bytes().all(|b|b.is_ascii_hexdigit())).ok_or("Missing normal session context")?;let mut bytes=Vec::new();reader.read_to_end(&mut bytes)?;let rest=String::from_utf8_lossy(&bytes);if !rest.lines().any(|l|l=="VENBU_STARTUP_SAFE_MODE false")||rest.lines().any(|l|l=="VENBU_STARTUP_SAFE_MODE true"){return Ok(())}let mut tmp=tempfile::NamedTempFile::new_in(dir)?;writeln!(tmp,"{key}")?;tmp.as_file().sync_all()?;tmp.persist(dir.join("venbu-last-clean-context.txt"))?;Ok(())}
@@ -63,7 +72,13 @@ pub fn report(runtime:&Path,instance:&Path)->R<String>{
 
 // A Java process alone is not proof of game startup. Require its visible,
  // responsive LWJGL/GLFW window (not a Windows Terminal or console window).
-#[cfg(windows)]pub fn game_window_ready(pid:u32)->bool{
+#[derive(Clone)]
+pub struct Live{pub sample:Option<(f64,f64)>,pub pid:u32,pub dir:PathBuf,pub since:Instant,pub send:std::sync::mpsc::SyncSender<bool>}
+static LIVE:std::sync::Mutex<Vec<Live>>=std::sync::Mutex::new(Vec::new());
+pub fn live()->Vec<Live>{LIVE.lock().map(|l|l.clone()).unwrap_or_default()}
+#[cfg(not(windows))]fn window_action(_:u32,_:Option<bool>)->bool{false}
+#[cfg(windows)]pub fn game_window_ready(pid:u32)->bool{window_action(pid,None)}
+#[cfg(windows)]fn window_action(pid:u32,action:Option<bool>)->bool{
  use std::ffi::c_void;
  #[link(name="user32")]extern "system"{
   fn EnumWindows(callback:extern "system" fn(*mut c_void,isize)->i32,param:isize)->i32;
@@ -72,17 +87,29 @@ pub fn report(runtime:&Path,instance:&Path)->R<String>{
   fn IsHungAppWindow(window:*mut c_void)->i32;
   fn GetClassNameW(window:*mut c_void,name:*mut u16,max:i32)->i32;
  }
- struct Query{pid:u32,found:bool}
+ #[link(name="user32")]extern "system"{
+ fn ShowWindowAsync(hwnd:*mut c_void,cmd:i32)->i32;
+ fn SetForegroundWindow(hwnd:*mut c_void)->i32;
+ fn PostMessageW(hwnd:*mut c_void,msg:u32,w:usize,l:isize)->i32;
+ fn IsIconic(hwnd:*mut c_void)->i32;
+ }
+ struct Query{pid:u32,found:bool,action:Option<bool>}
  extern "system" fn check(window:*mut c_void,param:isize)->i32{
   let q=unsafe{&mut *(param as *mut Query)};let mut owner=0;
   unsafe{
    GetWindowThreadProcessId(window,&mut owner);
    if owner!=q.pid||IsWindowVisible(window)==0||IsHungAppWindow(window)!=0{return 1}
    let mut name=[0u16;128];let n=GetClassNameW(window,name.as_mut_ptr(),name.len() as i32);
-   if n>0&&game_window_class(&String::from_utf16_lossy(&name[..n as usize])){q.found=true;return 0}
+   if n>0&&game_window_class(&String::from_utf16_lossy(&name[..n as usize])){
+    match q.action{
+     Some(true)=>{PostMessageW(window,0x0010,0,0);},
+     Some(false)=>{if IsIconic(window)!=0{ShowWindowAsync(window,9);}SetForegroundWindow(window);},
+     None=>{}
+    }
+    q.found=true;return 0}
   }1
  }
- let mut q=Query{pid,found:false};unsafe{EnumWindows(check,&mut q as *mut Query as isize);}q.found
+ let mut q=Query{pid,found:false,action};unsafe{EnumWindows(check,&mut q as *mut Query as isize);}q.found
 }
 #[cfg(not(windows))]pub fn game_window_ready(_:u32)->bool{false}
 fn game_window_class(class:&str)->bool{matches!(class,"GLFW30"|"LWJGL")}
