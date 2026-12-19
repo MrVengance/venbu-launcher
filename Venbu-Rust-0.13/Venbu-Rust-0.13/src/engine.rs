@@ -731,7 +731,12 @@ pub fn launch_with_server(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,p
   Ok(())
  })?;
  progress("Weryfikacja bibliotek natywnych");for p in native_jobs{unpack(&p,&natives)?;}
- if !forge&&!neo || fabric["jar"].as_str().unwrap_or(mc)==mc {cp.push(jar);}progress("Weryfikacja i pobieranie zasobów");let assets=root.join("assets");let index=&meta["assetIndex"];let id=index["id"].as_str().unwrap_or("legacy");safe_component(id)?;let ip=assets.join("indexes").join(format!("{id}.json"));let idx:Value=if let Some(url)=index["url"].as_str(){download(&c,url,&ip,index["sha1"].as_str().unwrap_or(""))?;serde_json::from_slice(&fs::read(ip)?)?}else{serde_json::json!({"objects":{}})};let objects=idx["objects"].as_object().ok_or("Assets missing")?;let jobs=asset_jobs(objects)?;
+ if !forge&&!neo || fabric["jar"].as_str().unwrap_or(mc)==mc {cp.push(jar);}progress("Weryfikacja i pobieranie zasobów");let assets=root.join("assets");let index=&meta["assetIndex"];let id=index["id"].as_str().unwrap_or("legacy");safe_component(id)?;let ip=assets.join("indexes").join(format!("{id}.json"));let plan_data=if let Some(url)=index["url"].as_str(){
+  download(&c,url,&ip,index["sha1"].as_str().unwrap_or(""))?;
+  parsed_assets(fs::read(ip)?,a.is_some()&&!recovery_mode)?
+ }else{parsed_assets(br#"{"objects":{}}"#.to_vec(),false)?};
+ let idx=&plan_data.index;
+ let jobs=&plan_data.jobs;
  static VERIFIED:std::sync::Mutex<Option<(PathBuf,std::time::Instant,HashMap<String,AssetStamp>)>>=std::sync::Mutex::new(None);
  let known=VERIFIED.lock().ok().and_then(|mut slot|slot.take())
   .filter(|(root,t,_)|root==&assets && t.elapsed().as_secs()<300 && a.is_some() && !recovery_mode);
@@ -739,7 +744,7 @@ pub fn launch_with_server(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,p
  let mut stamps=known.map(|v|v.2).unwrap_or_else(||HashMap::with_capacity(jobs.len().min(100_000)));
  let object_root=assets.join("objects");
  let mut required=0u64;
- let jobs=jobs.into_iter().filter(|(h,size)|{
+ let jobs=jobs.iter().filter(|(h,size)|{
   let mut path=object_root.clone();path.push(&h[..2]);path.push(h);
   let stamp=asset_stamp(&path);
   if let Some(st)=stamp.filter(|st|size.is_none_or(|n|n==st.0)){
@@ -747,7 +752,7 @@ pub fn launch_with_server(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,p
    stamps.insert(h.clone(),st);return true
   }
   stamps.remove(h);required=required.saturating_add(size.unwrap_or(0));true
- }).collect::<Vec<_>>();
+ }).cloned().collect::<Vec<_>>();
 
  crate::guardian::require_download_space(&assets,required)?;
  if !jobs.is_empty(){
@@ -780,7 +785,7 @@ std::thread::scope(|scope|->R<()>{
   if let Ok(mut slot)=VERIFIED.lock(){*slot=Some((assets.clone(),since,stamps));}
  }
 
-if idx["virtual"]==true||idx["map_to_resources"]==true {for (name,obj) in objects {let rel=Path::new(name);if rel.components().any(|c|!matches!(c,std::path::Component::Normal(_))){return Err("Invalid asset path".into())}let h=s(&obj["hash"])?;let from=assets.join("objects").join(&h[..2]).join(h);for folder in [if idx["virtual"]==true{Some(assets.join("virtual").join(id))}else{None},if idx["map_to_resources"]==true{Some(dir.join("resources"))}else{None}].into_iter().flatten(){let to=folder.join(rel);if !to.exists(){fs::create_dir_all(to.parent().ok_or("asset parent")?)?;fs::copy(&from,to)?;}}}}// Repair validates/downloads official files without launching or touching game options/mods.
+if idx["virtual"]==true||idx["map_to_resources"]==true {for (name,obj) in idx["objects"].as_object().ok_or("Assets missing")? {let rel=Path::new(name);if rel.components().any(|c|!matches!(c,std::path::Component::Normal(_))){return Err("Invalid asset path".into())}let h=s(&obj["hash"])?;let from=assets.join("objects").join(&h[..2]).join(h);for folder in [if idx["virtual"]==true{Some(assets.join("virtual").join(id))}else{None},if idx["map_to_resources"]==true{Some(dir.join("resources"))}else{None}].into_iter().flatten(){let to=folder.join(rel);if !to.exists(){fs::create_dir_all(to.parent().ok_or("asset parent")?)?;fs::copy(&from,to)?;}}}}// Repair validates/downloads official files without launching or touching game options/mods.
  let Some(a)=a else{progress("Sprawdzanie plików zakończone");return Ok(None)};
  if a.expired(){return Err("Sesja Minecraft wygasła; zaloguj się ponownie".into())}
  progress("Przygotowanie instancji i ustawień");let java=runtime;if core_available {progress("Weryfikacja obowiązkowego Venbu Core");install_core(dir,mc)?;}else if use_fabric||use_quilt||forge||neo{retire_other_core(dir,None)?;}if apply_profile&&!recovery_mode&&["1.20.6","1.21","1.21.1","1.21.2","1.21.3","1.21.4"].contains(&mc){optimize(dir,profile)?;}let classpath=std::env::join_paths(cp)?.to_string_lossy().into_owned();let vars:HashMap<&str,String>=HashMap::from([("natives_directory",natives.display().to_string()),("launcher_name","Venbu Launcher".into()),("launcher_version",env!("CARGO_PKG_VERSION").into()),("classpath",classpath),("auth_player_name",a.name.clone()),("version_name",fabric["id"].as_str().unwrap_or(mc).into()),("game_directory",dir.display().to_string()),("assets_root",assets.display().to_string()),("assets_index_name",id.into()),("auth_uuid",a.uuid.clone()),("auth_access_token",a.token.clone()),("clientid",String::new()),("auth_xuid",String::new()),("user_type","msa".into()),("version_type",entry["type"].as_str().unwrap_or("release").into()),("auth_session",format!("token:{}:{}",a.token,a.uuid)),("user_properties","{}".into()),("game_assets",if idx["virtual"]==true{assets.join("virtual").join(id).display().to_string()}else{assets.display().to_string()}),("library_directory",libs.display().to_string()),("classpath_separator",";".into())]);let expand=|x:String|expand_argument(&x,&vars);let(total,available)=crate::performance::memory();if available<4{return Err("Za mało dostępnej pamięci RAM (minimum 4 GB przed startem)".into())}let limit=crate::performance::session_limit(total,available,ram,smart_ram,active_sessions);let plan=crate::performance::configured_plan(total,available,crate::performance::mod_count(dir),limit,smart_ram,zgc);let learning_key=core_context(dir,mc,&fabric,profile,plan.ram,major,core);
@@ -1435,4 +1440,39 @@ pub fn warm_fabric(mc:String){
   if let Ok(c)=client(){let _=cached_fabric_profile(&c,&mc);}
   BUSY.store(false,Ordering::Release);
  });
+}
+
+struct AssetPlan{index:Value,jobs:Vec<(String,Option<u64>)>}
+fn parsed_assets(raw:Vec<u8>,reuse:bool)->R<std::sync::Arc<AssetPlan>>{
+ use std::sync::{Arc,Mutex};
+ static LAST:Mutex<Option<(Vec<u8>,Arc<AssetPlan>)>>=Mutex::new(None);
+ let eligible=reuse&&raw.len()<=4*1024*1024;
+ if eligible{
+  if let Ok(cache)=LAST.lock(){
+   if let Some((bytes,plan))=cache.as_ref(){
+    if bytes==&raw{return Ok(Arc::clone(plan))}
+   }
+  }
+ }
+ let mut index:Value=serde_json::from_slice(&raw)?;
+ let jobs=asset_jobs(index["objects"].as_object().ok_or("Assets missing")?)?;
+ let legacy=index["virtual"]==true||index["map_to_resources"]==true;
+ if !legacy{index=serde_json::json!({});}
+ let plan=Arc::new(AssetPlan{index,jobs});
+ if eligible&&!legacy&&plan.jobs.len()<=50000{
+  if let Ok(mut cache)=LAST.lock(){*cache=Some((raw,Arc::clone(&plan)));}
+ }
+ Ok(plan)
+}
+#[test]
+fn changed_asset_index_never_borrows_a_stale_plan(){
+ let mut index=serde_json::json!({"objects":{"a":{"hash":"a".repeat(40),"size":7}}});
+ let parse=|v:&Value|parsed_assets(serde_json::to_vec(v).unwrap(),true).unwrap();
+ let first=parse(&index);assert_eq!(first.jobs[0].1,Some(7));
+ assert_eq!(parse(&index).jobs,first.jobs);
+ index["objects"]["a"]["size"]=8.into();
+ assert_eq!(parse(&index).jobs[0].1,Some(8));
+ index["virtual"]=true.into();
+ assert!(parse(&index).index["objects"]["a"].is_object());
+ assert!(parsed_assets(b"bad".to_vec(),true).is_err());
 }
