@@ -182,3 +182,15 @@ fn session_heap_budget(){
  assert_eq!(session_limit(32,24,4,true,2),4);
  assert_eq!(session_limit(32,24,16,false,3),16);
 }
+
+pub fn session_workers(cpus:usize,jobs:usize,free:u32,active:usize)->usize{
+ let base=launch_workers(cpus,jobs,free);
+ if active==0{return base}
+ let share=cpus.saturating_sub(2)/(active.min(32)+1);
+ base.min(share.clamp(1,6))
+}
+#[test]fn active_games_keep_cpu_headroom(){
+ assert_eq!(session_workers(4,100,16,2),1);
+ assert!(session_workers(24,100,20,1)<=6);
+ assert_eq!(session_workers(12,100,8,0),launch_workers(12,100,8));
+}
