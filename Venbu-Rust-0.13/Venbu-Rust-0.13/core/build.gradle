@@ -4,7 +4,17 @@ def mc = providers.gradleProperty('mc').getOrElse('1.21.4')
 def yarn = providers.gradleProperty('yarn').getOrElse('1.21.4+build.8')
 def javaMajor = providers.gradleProperty('javaMajor').getOrElse('21').toInteger()
 group = 'pl.venbu'
-repositories { mavenCentral(); maven { url = 'https://maven.fabricmc.net/' } }
+repositories {
+  maven {
+   name = 'CentralMirror'
+   url = uri('https://maven-central.storage-download.googleapis.com/maven2/')
+   content {
+    includeGroupByRegex 'com[.]fasterxml[.].*'
+    includeGroupByRegex 'org[.]jetbrains([.].*)?'
+    includeGroup 'com.fasterxml'
+   }
+  }
+  mavenCentral(); maven { url = 'https://maven.fabricmc.net/' } }
 dependencies {
  minecraft "com.mojang:minecraft:${mc}"
  mappings "net.fabricmc:yarn:${yarn}:v2"
