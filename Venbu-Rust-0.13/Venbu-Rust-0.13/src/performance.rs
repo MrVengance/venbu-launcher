@@ -165,3 +165,20 @@ pub fn normalize_target(target:u16)->u16{if target==0{0}else{target.clamp(30,360
 #[cfg(test)]mod wrapped_learning_tests{use super::*;#[test]fn learns_from_log4j_and_revokes(){let d=tempfile::tempdir().unwrap();let p=d.path().join("log");fs::write(&p,"VENBU_CONTEXT abc\n<log4j:Message><![CDATA[VENBU_METRICS learned=4]]></log4j:Message>\nVENBU_METRICS learned=4\nVENBU_METRICS learned=4\n").unwrap();assert_eq!(consensus_from_log(&p,"abc"),4);fs::write(&p,"VENBU_CONTEXT abc\nVENBU_METRICS learned=4\nVENBU_METRICS learned=4\nVENBU_METRICS learned=0\n").unwrap();assert_eq!(consensus_from_log(&p,"abc"),0);}}
 
 #[cfg(test)]mod recent_learning_tests{use super::*;#[test]fn revocation_requires_fresh_consensus(){let d=tempfile::tempdir().unwrap();let p=d.path().join("log");fs::write(&p,"VENBU_CONTEXT abc\nVENBU_METRICS learned=4\nVENBU_METRICS learned=4\nVENBU_METRICS learned=0\nVENBU_METRICS learned=4\n").unwrap();assert_eq!(consensus_from_log(&p,"abc"),0);fs::write(&p,"VENBU_CONTEXT abc\nVENBU_METRICS learned=0\nVENBU_METRICS learned=4\nVENBU_METRICS learned=4\nVENBU_METRICS learned=4\n").unwrap();assert_eq!(consensus_from_log(&p,"abc"),4);}}
+
+pub fn session_limit(total:u32,available:u32,limit:u32,smart:bool,active:usize)->u32{
+ if !smart||active==0{return limit}
+ let slots=(active.min(32) as u32)+1;
+ let reserve=(total/8).clamp(3,8);
+ let fair=total.saturating_sub(reserve)/slots;
+ let free=available.saturating_sub(reserve).saturating_sub(slots-1);
+ limit.min(fair).min(free).max(2)
+}
+#[test]
+fn session_heap_budget(){
+ assert_eq!(session_limit(32,24,16,true,0),16);
+ assert_eq!(session_limit(32,24,16,true,3),7);
+ assert_eq!(session_limit(32,8,16,true,2),2);
+ assert_eq!(session_limit(32,24,4,true,2),4);
+ assert_eq!(session_limit(32,24,16,false,3),16);
+}
