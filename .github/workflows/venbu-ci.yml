@@ -370,7 +370,21 @@ jobs:
             sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 install -y --no-install-recommends "${packages[@]}"
           fi
       - name: Test actual Fabric development client startup and mod-manager screen
-        run: xvfb-run -a -s "-screen 0 1280x720x24" bash -c 'openbox >/tmp/venbu-openbox.log 2>&1 & wm=$!; trap "kill $wm 2>/dev/null || true" EXIT; sleep 2; python3 packaging/Runtime-Smoke.py'
+        run: |
+          set -eo pipefail
+          for attempt in 1 2 3; do
+            log="$RUNNER_TEMP/venbu-smoke-$attempt.log"
+            if xvfb-run -a -s "-screen 0 1280x720x24" bash -c 'openbox >/tmp/venbu-openbox.log 2>&1 & wm=$!; trap "kill $wm 2>/dev/null || true" EXIT; sleep 2; python3 packaging/Runtime-Smoke.py' 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if [[ "$attempt" == 3 ]] || ! grep -Eq 'Received status code 429|HTTP 429' "$log"; then
+              exit 1
+            fi
+            if [[ -d runtime-smoke-evidence ]]; then
+              mv runtime-smoke-evidence "$RUNNER_TEMP/evidence-$attempt"
+            fi
+            sleep "$((45 * attempt + RANDOM % 20))"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
