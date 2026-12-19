@@ -13,6 +13,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(MinecraftClient.class)
 public abstract class RenderMixin {
+ @Unique private final int venbu$backgroundFps=Integer.getInteger("venbu.backgroundFps",0);
+ @Unique private long venbu$lastBackground;
  @Unique private final boolean venbu$metrics=Boolean.getBoolean("venbu.metrics");
  @Unique private final boolean venbu$adaptive=Boolean.getBoolean("venbu.adaptive");
  @Unique private final boolean venbu$profile=venbu$metrics&&Boolean.getBoolean("venbu.profileRender");
@@ -52,8 +54,16 @@ public abstract class RenderMixin {
 
  @Inject(method="render",at=@At("HEAD"))
  private void venbu$render(boolean tick,CallbackInfo ci){
-  if(!venbu$adaptive&&!venbu$metrics)return;
   MinecraftClient mc=(MinecraftClient)(Object)this;
+  if(venbu$backgroundFps>=15 && venbu$backgroundFps<=60 && mc.world!=null && !mc.isWindowFocused()){
+   long now=System.nanoTime();
+   long period=1_000_000_000L/venbu$backgroundFps;
+   long elapsed=now-venbu$lastBackground;
+   if(venbu$lastBackground!=0 && elapsed>=0 && elapsed<period)
+    java.util.concurrent.locks.LockSupport.parkNanos(period-elapsed);
+   venbu$lastBackground=System.nanoTime();
+  }else venbu$lastBackground=0;
+  if(!venbu$adaptive&&!venbu$metrics)return;
   boolean active=mc.world!=null&&mc.currentScreen==null&&mc.isWindowFocused();
   boolean worldChanged=venbu$lastWorld.get()!=mc.world;
   if(!active&&!worldChanged&&!venbu$wasActive&&(!venbu$adaptive||venbu$lastMask==0)&&(venbu$gpu==null||!venbu$gpu.needsIdlePoll()))return;
