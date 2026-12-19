@@ -8,7 +8,7 @@ const SURFACE:egui::Color32=egui::Color32::from_rgb(25,26,29);
 const BORDER:egui::Color32=egui::Color32::from_rgb(43,46,52);
 pub fn panel(ui:&mut egui::Ui,body:impl FnOnce(&mut egui::Ui)){
  let width=(ui.available_width()-34.).max(1.);
- egui::Frame::new().fill(ui.visuals().window_fill).stroke(egui::Stroke::new(1.,crate::theme::border(ui))).corner_radius(9).inner_margin(16).show(ui,|ui|{ui.set_width(width);body(ui);});
+ egui::Frame::new().fill(ui.visuals().window_fill).stroke(egui::Stroke::new(1.,crate::theme::border(ui))).corner_radius(13).inner_margin(16).show(ui,|ui|{ui.set_width(width);body(ui);});
 }
 pub fn artwork(ctx:&egui::Context,label:&str,encoded:&str,format:image::ImageFormat)->egui::TextureHandle{
  use base64::Engine;
@@ -41,7 +41,11 @@ pub fn button(ui:&mut egui::Ui,label:&str,icon:usize,width:f32,height:f32,select
  let fill=crate::theme::blend(base,target,hover);
  let fill=if enabled&&response.is_pointer_button_down_on(){crate::theme::blend(fill,egui::Color32::BLACK,0.12)}else{fill};
  let ink=if !enabled{MUTED}else if selected{crate::theme::ink(fill)}else{ui.visuals().text_color()};
- p.rect_filled(rect,7.,fill);if !selected{p.rect_stroke(rect,7.,egui::Stroke::new(1.,crate::theme::border(ui)),egui::StrokeKind::Inside);}
+ p.rect_filled(rect,10.,fill);
+ if !selected || response.has_focus(){
+  let edge=if response.has_focus(){ink}else{crate::theme::blend(crate::theme::border(ui),accent,hover*0.65)};
+  p.rect_stroke(rect,10.,egui::Stroke::new(if response.has_focus(){2.}else{1.},edge),egui::StrokeKind::Inside);
+ }
  if enabled&&response.has_focus(){p.rect_stroke(rect.shrink(2.),6.,egui::Stroke::new(2.,ink),egui::StrokeKind::Inside);}
  if icon!=usize::MAX&&rect.width()>=55.{draw_icon(&p,egui::pos2(rect.left()+22.,rect.center().y),icon,if selected&&enabled{ink}else{MUTED},16.);}
  let text=egui::Rect::from_min_max(egui::pos2(rect.left()+if icon==usize::MAX||rect.width()<55.{8.}else{38.},rect.top()+2.),rect.right_bottom()-egui::vec2(8.,2.));
@@ -213,7 +217,7 @@ pub fn hero(ui:&mut egui::Ui,app:&App,loader:&str,mapped:bool){
  let (rect,_)=ui.allocate_exact_size(egui::vec2(width,214.),egui::Sense::hover());
  let p=ui.painter_at(rect);
  p.rect_filled(rect,0.,ui.visuals().window_fill);
- let split=rect.left()+width*0.49;
+ let split=rect.left()+(width*0.49).max(315.).min(width);
  let landscape=egui::Rect::from_min_max(egui::pos2(split,rect.top()),rect.right_bottom());
  if landscape.width()>50.{let texture=app.custom_hero.as_ref().unwrap_or(&app.hero_art);let size=texture.size();let aspect=size[0] as f32/size[1].max(1) as f32;let v=landscape.width()/landscape.height()/aspect;
  let uv=if v<=1.{egui::Rect::from_min_max(egui::pos2((1.-v)*0.5,0.),egui::pos2((1.+v)*0.5,1.))}else{egui::Rect::from_min_max(egui::pos2(0.,(1.-1./v)*0.5),egui::pos2(1.,(1.+1./v)*0.5))};
@@ -223,10 +227,10 @@ pub fn hero(ui:&mut egui::Ui,app:&App,loader:&str,mapped:bool){
  }
  let x=rect.left()+24.;let right=(split-20.).max(x+16.);let region=|y:f32,h:f32|egui::Rect::from_min_max(egui::pos2(x,rect.top()+y),egui::pos2(right,rect.top()+y+h));
  let accent=crate::theme::accent(ui.ctx());p.rect_filled(egui::Rect::from_min_size(egui::pos2(x,rect.top()+24.),egui::vec2(34.,3.)),0.,accent);
- fit_text(&p,region(36.,20.),"MINECRAFT / JAVA EDITION",12.,MUTED,true);
- fit_text(&p,region(60.,54.),&format!("Minecraft {}",app.cfg.mc),38.,ui.visuals().text_color(),true);
+ fit_text(&p,region(36.,20.),"MINECRAFT / JAVA EDITION",12.,accent,true);
+ fit_text(&p,region(60.,54.),&format!("Minecraft {}",app.cfg.mc),if width<700.{30.}else{38.},ui.visuals().text_color(),true);
  fit_text(&p,region(116.,27.),&format!("{loader}  ·  {}",if mapped{"Venbu Core"}else{"Universal Core"}),15.,egui::Color32::WHITE,true);
- let (state,color)=if app.sessions.active()>0{(format!("{}: {}",tr("Aktywne sesje"),app.sessions.active()),GREEN)}else if app.can_play(){(tr("Gotowy do gry").to_owned(),GREEN)}else{(tr("Sprawdź konto i stan instancji").to_owned(),MUTED)};
+ let (state,color)=if app.sessions.preparing(){let label=if app.sessions.active()>0{"GRAJ+"}else{"GRAJ"};let label=if app.cfg.language==crate::i18n::Language::Pl{label}else if label=="GRAJ+"{"PLAY+"}else{"PLAY"};let stage=if app.status.starts_with("VENBU_ASSETS "){tr("Zasoby gry")}else{app.status.lines().next().unwrap_or("")};(format!("{label}  ·  {}",stage.chars().take(100).collect::<String>()),accent)}else if app.sessions.active()>0{(format!("{}: {}",tr("Aktywne sesje"),app.sessions.active()),GREEN)}else if app.can_play(){(tr("Gotowy do gry").to_owned(),GREEN)}else{(tr("Sprawdź konto i stan instancji").to_owned(),MUTED)};
  p.circle_filled(egui::pos2(x+4.,rect.top()+175.),3.5,color);fit_text(&p,egui::Rect::from_min_max(region(162.,26.).min+egui::vec2(14.,0.),region(162.,26.).max),&state,14.,color,true);
 }
 pub fn open_folder(path:&std::path::Path)->Result<String,String>{
