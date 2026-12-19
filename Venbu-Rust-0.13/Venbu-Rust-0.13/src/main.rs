@@ -104,7 +104,7 @@ impl Config {
 }
 fn base()->PathBuf { std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Venbu") }
 enum Event { GameStarted(Result<(String,mpsc::Receiver<guardian::GameExit>,LaunchMeasurement),String>,PathBuf), UpdateCommitted(Result<String,String>), Status(String), Browser(engine::BrowserLogin), Login(engine::Account), Refreshed(String,Result<engine::Account,engine::RefreshFailure>), Done(Result<String,String>,bool), Installed(Result<PathBuf,String>), Restart(Result<updater::Update,String>) }
-struct App { onboarding: onboarding::Wizard, notifications:notification::History, custom_hero:Option<egui::TextureHandle>, changelog_open:bool,changelog_all:bool,dashboard:dashboard::State, import_result:Option<Result<String,String>>, sessions:sessions::Group, settings_page:usize, folder_page:usize, sets_page:usize, status_page:usize, install_anchor:Option<Result<updater::InstallAnchor,String>>, update_ack:Option<(String,std::time::Instant)>, accounts:Vec<engine::Account>, login_cancel:Option<std::sync::Arc<std::sync::atomic::AtomicBool>>, login_browser:Option<engine::BrowserLogin>, next_refresh:std::time::Instant, mod_view:Option<std::sync::Arc<mod_library::LibraryView>>, mod_context:Option<PathBuf>, folder_cache:Option<(std::time::Instant,Vec<PathBuf>)>, folder_edit:Option<(PathBuf,String)>, folder_remove:Option<PathBuf>, settings_error:Option<String>, status_open:bool, foreign_repair:Option<PathBuf>, launch_diagnostic:Option<PathBuf>, mod_error:Option<String>, mod_sets:Vec<PathBuf>, mod_search:String, mod_page:usize, mod_section:usize, mod_filter:usize, mod_catalog:mod_catalog::State, repair:repair_ui::State, performance_view:performance_ui::State, sync_bundle:sync_bundle::State, mod_scan:Option<(PathBuf,mpsc::Receiver<Result<(Vec<mod_library::ModFile>,Vec<PathBuf>,Option<String>),String>>)>, mod_cache:Option<(PathBuf,std::time::Instant,std::sync::Arc<Vec<mod_library::ModFile>>)>, logo:egui::TextureHandle, hero_art:egui::TextureHandle, grass_art:egui::TextureHandle, versions:Vec<(String,String)>, catalog_rx:Option<mpsc::Receiver<Result<Vec<(String,String)>,String>>>, version_query:String, snapshots:bool, account:Option<engine::Account>, launch_clock:Option<std::time::Instant>,launch_history:std::collections::VecDeque<LaunchMeasurement>,work:Option<mpsc::Receiver<Event>>, cfg:Config, tab:usize, status:String, pending_update:Option<updater::Update>, installed_update:Option<PathBuf>, update_check_rx:Option<mpsc::Receiver<Result<Option<updater::Update>,String>>>, update_notice:String, update_auto_pending:bool, update_busy:bool, rx:Option<mpsc::Receiver<Result<migration::ImportOutcome,String>>>, import_name:Option<String> }
+struct App { onboarding: onboarding::Wizard, notifications:notification::History, custom_hero:Option<egui::TextureHandle>, changelog_open:bool,changelog_all:bool,dashboard:dashboard::State, import_result:Option<Result<String,String>>, sessions:sessions::Group, settings_page:usize, folder_page:usize, sets_page:usize, status_page:usize, install_anchor:Option<Result<updater::InstallAnchor,String>>, update_ack:Option<(String,std::time::Instant)>, accounts:Vec<engine::Account>, login_cancel:Option<std::sync::Arc<std::sync::atomic::AtomicBool>>, login_browser:Option<engine::BrowserLogin>, next_refresh:std::time::Instant, mod_view:Option<std::sync::Arc<mod_library::LibraryView>>, mod_context:Option<PathBuf>, folder_cache:Option<(std::time::Instant,Vec<PathBuf>)>, folder_edit:Option<(PathBuf,String)>, folder_remove:Option<PathBuf>, settings_error:Option<String>, status_open:bool, foreign_repair:Option<PathBuf>, launch_diagnostic:Option<PathBuf>, mod_error:Option<String>, mod_sets:Vec<PathBuf>, mod_search:String, mod_page:usize, mod_section:usize, mod_filter:usize, mod_catalog:mod_catalog::State, repair:repair_ui::State, performance_view:performance_ui::State, sync_bundle:sync_bundle::State, mod_scan:Option<(PathBuf,mpsc::Receiver<Result<Option<(Vec<mod_library::ModFile>,Vec<PathBuf>)>,String>>)>, mod_cache:Option<(PathBuf,std::time::Instant,std::sync::Arc<Vec<mod_library::ModFile>>)>, logo:egui::TextureHandle, hero_art:egui::TextureHandle, grass_art:egui::TextureHandle, versions:Vec<(String,String)>, catalog_rx:Option<mpsc::Receiver<Result<Vec<(String,String)>,String>>>, version_query:String, snapshots:bool, account:Option<engine::Account>, launch_clock:Option<std::time::Instant>,launch_history:std::collections::VecDeque<LaunchMeasurement>,work:Option<mpsc::Receiver<Event>>, cfg:Config, tab:usize, status:String, pending_update:Option<updater::Update>, installed_update:Option<PathBuf>, update_check_rx:Option<mpsc::Receiver<Result<Option<updater::Update>,String>>>, update_notice:String, update_auto_pending:bool, update_busy:bool, rx:Option<mpsc::Receiver<Result<migration::ImportOutcome,String>>>, import_name:Option<String> }
 impl App {
  fn session_idle(&self)->bool{!self.sessions.preparing()&&self.update_ack.is_none()&&!self.update_busy&&self.work.is_none()&&self.rx.is_none()}
  fn import_idle(&self)->bool{self.sessions.active()==0&&self.session_idle()}
@@ -349,7 +349,25 @@ if let Some(rx)=&self.rx {match rx.try_recv(){
  if self.work.is_some()||self.rx.is_some(){ctx.request_repaint_after(poll);}
  // Long settings/tools pages remain accessible at small window sizes and high UI scaling.
  let finished=self.mod_scan.as_ref().and_then(|(p,rx)|match rx.try_recv(){Ok(r)=>Some((p.clone(),r)),Err(mpsc::TryRecvError::Disconnected)=>Some((p.clone(),Err("Przerwano odczyt modów".into()))),Err(_)=>None});
- if let Some((path,result))=finished{self.mod_scan=None;self.mod_view=None;match result{Ok((rows,sets,note))=>{self.mod_error=None;self.mod_sets=sets;if let Some(s)=note{self.status=s;}self.mod_cache=Some((path,std::time::Instant::now(),std::sync::Arc::new(rows)));},Err(e)=>{self.status=e.clone();self.mod_error=Some(e);self.mod_sets.clear();self.mod_cache=Some((path,std::time::Instant::now(),std::sync::Arc::new(vec![])));}}}
+ if let Some((path,result))=finished{
+  self.mod_scan=None;
+  let now=std::time::Instant::now();
+  match result{
+   Ok(None)=>{
+    if let Some((cached,stamp,_))=&mut self.mod_cache{
+     if cached==&path{*stamp=now;self.mod_error=None;}
+    }
+   }
+   Ok(Some((rows,sets)))=>{
+    self.mod_view=None;self.mod_error=None;self.mod_sets=sets;
+    self.mod_cache=Some((path,now,std::sync::Arc::new(rows)));
+   }
+   Err(e)=>{
+    self.mod_view=None;self.status=e.clone();self.mod_error=Some(e);self.mod_sets.clear();
+    self.mod_cache=Some((path,now,std::sync::Arc::new(vec![])));
+   }
+  }
+ }
 
  if self.mod_scan.is_some(){ctx.request_repaint_after(poll);}
  self.poll_discovery(ctx);
@@ -382,10 +400,19 @@ impl App{
  let loader=if self.cfg.neo{"neoforge"}else if self.cfg.forge{"forge"}else if self.cfg.quilt{"quilt"}else if self.cfg.fabric{"fabric"}else{"vanilla"};
  if self.mod_context.as_ref()!=Some(&active_dir){self.reset_mods();self.mod_context=Some(active_dir.clone());}
  if (focused||self.mod_cache.as_ref().is_none_or(|(p,_,_)|p!=&active_dir))&&self.work.is_none()&&self.rx.is_none()&&self.mod_scan.is_none()&&self.mod_cache.as_ref().is_none_or(|(p,t,_)|p!=&active_dir||t.elapsed().as_secs()>=if self.tab==1{6}else if self.sessions.active()>0{120}else{30}){
- let path=active_dir.clone();let previous=self.mod_cache.as_ref().filter(|(p,_,_)|p==&path).map(|(_,_,rows)|rows.clone());let(tx,rx)=mpsc::channel();self.mod_scan=Some((path.clone(),rx));std::thread::spawn(move||{
- let result=(||->Result<(Vec<mod_library::ModFile>,Vec<PathBuf>,Option<String>),String>{
- let rows=mod_library::scan_live_cached(&path,previous.as_deref().map(Vec::as_slice).unwrap_or(&[])).map_err(|e|e.to_string())?;let sets=mod_sets::folders_from_rows(&path,&rows);Ok((rows,sets,None))
- })();let _=tx.send(result);
+ let path=active_dir.clone();
+ let previous=self.mod_cache.as_ref().filter(|(p,_,_)|p==&path&&self.mod_error.is_none()).map(|(_,_,rows)|rows.clone());
+ let(tx,rx)=mpsc::channel();
+ self.mod_scan=Some((path.clone(),rx));
+ let wake=ctx.clone();
+ std::thread::spawn(move||{
+  let result=mod_library::refresh_live(&path,previous.as_deref().map(Vec::as_slice))
+   .map(|changed|changed.map(|rows|{
+    let sets=mod_sets::folders_from_rows(&path,&rows);
+    (rows,sets)
+   })).map_err(|e|e.to_string());
+  let _=tx.send(result);
+  wake.request_repaint();
  });
  }
  if self.mod_scan.is_some(){ctx.request_repaint_after(poll);}
