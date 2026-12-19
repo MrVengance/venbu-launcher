@@ -733,20 +733,22 @@ pub fn launch_with_server(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,p
  progress("Weryfikacja bibliotek natywnych");for p in native_jobs{unpack(&p,&natives)?;}
  if !forge&&!neo || fabric["jar"].as_str().unwrap_or(mc)==mc {cp.push(jar);}progress("Weryfikacja i pobieranie zasobów");let assets=root.join("assets");let index=&meta["assetIndex"];let id=index["id"].as_str().unwrap_or("legacy");safe_component(id)?;let ip=assets.join("indexes").join(format!("{id}.json"));let idx:Value=if let Some(url)=index["url"].as_str(){download(&c,url,&ip,index["sha1"].as_str().unwrap_or(""))?;serde_json::from_slice(&fs::read(ip)?)?}else{serde_json::json!({"objects":{}})};let objects=idx["objects"].as_object().ok_or("Assets missing")?;let jobs=asset_jobs(objects)?;
  static VERIFIED:std::sync::Mutex<Option<(PathBuf,std::time::Instant,HashMap<String,AssetStamp>)>>=std::sync::Mutex::new(None);
- let mut known=VERIFIED.lock().ok().and_then(|mut slot|slot.take())
+ let known=VERIFIED.lock().ok().and_then(|mut slot|slot.take())
   .filter(|(root,t,_)|root==&assets && t.elapsed().as_secs()<300 && a.is_some() && !recovery_mode);
  let since=known.as_ref().map(|x|x.1).unwrap_or_else(std::time::Instant::now);
- let mut stamps=HashMap::new();
+ let mut stamps=known.map(|v|v.2).unwrap_or_else(||HashMap::with_capacity(jobs.len().min(100_000)));
+ let object_root=assets.join("objects");
  let mut required=0u64;
  let jobs=jobs.into_iter().filter(|(h,size)|{
-  let stamp=asset_stamp(&assets.join("objects").join(&h[..2]).join(h));
+  let mut path=object_root.clone();path.push(&h[..2]);path.push(h);
+  let stamp=asset_stamp(&path);
   if let Some(st)=stamp.filter(|st|size.is_none_or(|n|n==st.0)){
-   stamps.insert(h.clone(),st);
-   return known.as_ref().and_then(|x|x.2.get(h))!=Some(&st)
+   if stamps.get(h)==Some(&st){return false}
+   stamps.insert(h.clone(),st);return true
   }
-  required=required.saturating_add(size.unwrap_or(0));true
+  stamps.remove(h);required=required.saturating_add(size.unwrap_or(0));true
  }).collect::<Vec<_>>();
- drop(known.take());
+
  crate::guardian::require_download_space(&assets,required)?;
  if !jobs.is_empty(){
  let completed=std::sync::atomic::AtomicUsize::new(0);let next=std::sync::atomic::AtomicUsize::new(0);let stop=std::sync::atomic::AtomicBool::new(false);
@@ -782,7 +784,9 @@ if idx["virtual"]==true||idx["map_to_resources"]==true {for (name,obj) in object
  let use_zgc=!recovery_mode&&(zgc||crate::benchmark::gc_recommendation(&dir.join("venbu-game.log"),&learning_key,major,plan.ram,core.smart_gc&&!core.safe_mode&&core_available));
  let preferred=if core.learn_modules&&!core.safe_mode&&core_available{crate::performance::consensus_from_log(&dir.join("venbu-game.log"),&learning_key)&core.modules}else{0};
  let bg=if core_available&&!core.safe_mode&&matches!(background_fps,15|30|60){background_fps}else{0};
- let mut cmd=Command::new(java);cmd.args(core.flags(profile)).arg(format!("-Dvenbu.preferred={preferred}")).arg(format!("-Dvenbu.backgroundFps={bg}")).arg("-Dvenbu.launcher=true").arg(format!("-Dvenbu.gameVersion={mc}")).arg(format!("-Dvenbu.targetFps={}",core.target_fps));let universal_arg=if !recovery_mode&&crate::performance::core_tier(mc,use_fabric,major)==crate::performance::CoreTier::Universal{let agent=std::path::absolute(universal_agent(root)?)?;let mut arg=std::ffi::OsString::from("-javaagent:");arg.push(agent);Some(arg)}else{None};cmd.args(universal_arg.iter());cmd.current_dir(dir).arg(format!("-Xms{}G",plan.initial)).arg(format!("-Xmx{}G",plan.ram));cmd.args(crate::performance::jvm_flags(major,use_zgc,plan.ram));if meta["arguments"]["jvm"].is_null(){cmd.arg(format!("-Djava.library.path={}",natives.display())).arg("-cp").arg(vars["classpath"].clone());}for x in args(&meta["arguments"]["jvm"]).into_iter().chain(args(&fabric["arguments"]["jvm"])){let arg=expand(x);if !heap_size_arg(&arg){cmd.arg(arg);}}if let Some(log)=meta["logging"]["client"]["file"].as_object(){let id=log.get("id").and_then(Value::as_str).ok_or("Logging id missing")?;safe_component(id)?;let path=root.join("assets").join("log_configs").join(id);download(&c,s(&meta["logging"]["client"]["file"]["url"])?,&path,meta["logging"]["client"]["file"]["sha1"].as_str().unwrap_or(""))?;if let Some(arg)=meta["logging"]["client"]["argument"].as_str(){cmd.arg(arg.replace("${path}",&path.display().to_string()));}}cmd.arg(s(&fabric["mainClass"])?);let game_args=merged_game_args(&meta,&fabric);for x in game_args{cmd.arg(expand(x));}if let Some(address)=server{crate::servers::parse_address(address)?;if !crate::servers::supports_quickplay(mc){return Err("Quick Play wymaga Minecraft 1.20 lub nowszego".into())}cmd.arg("--quickPlayMultiplayer").arg(address);}if a.expired(){return Err("Minecraft session expired during preparation. Sign in again; downloaded files are preserved.".into())}
+ let mut cap=if core_available&&!core.safe_mode{crate::guardian::CapFile::create(dir,bg).ok()}else{None};
+ let mut cmd=Command::new(java);cmd.args(core.flags(profile)).arg(format!("-Dvenbu.preferred={preferred}")).arg(format!("-Dvenbu.backgroundFps={bg}")).arg("-Dvenbu.launcher=true").arg(format!("-Dvenbu.gameVersion={mc}")).arg(format!("-Dvenbu.targetFps={}",core.target_fps));if let Some(file)=&cap{cmd.arg(format!("-Dvenbu.sessionCap={}",file.name()));}
+ let universal_arg=if !recovery_mode&&crate::performance::core_tier(mc,use_fabric,major)==crate::performance::CoreTier::Universal{let agent=std::path::absolute(universal_agent(root)?)?;let mut arg=std::ffi::OsString::from("-javaagent:");arg.push(agent);Some(arg)}else{None};cmd.args(universal_arg.iter());cmd.current_dir(dir).arg(format!("-Xms{}G",plan.initial)).arg(format!("-Xmx{}G",plan.ram));cmd.args(crate::performance::jvm_flags(major,use_zgc,plan.ram));if meta["arguments"]["jvm"].is_null(){cmd.arg(format!("-Djava.library.path={}",natives.display())).arg("-cp").arg(vars["classpath"].clone());}for x in args(&meta["arguments"]["jvm"]).into_iter().chain(args(&fabric["arguments"]["jvm"])){let arg=expand(x);if !heap_size_arg(&arg){cmd.arg(arg);}}if let Some(log)=meta["logging"]["client"]["file"].as_object(){let id=log.get("id").and_then(Value::as_str).ok_or("Logging id missing")?;safe_component(id)?;let path=root.join("assets").join("log_configs").join(id);download(&c,s(&meta["logging"]["client"]["file"]["url"])?,&path,meta["logging"]["client"]["file"]["sha1"].as_str().unwrap_or(""))?;if let Some(arg)=meta["logging"]["client"]["argument"].as_str(){cmd.arg(arg.replace("${path}",&path.display().to_string()));}}cmd.arg(s(&fabric["mainClass"])?);let game_args=merged_game_args(&meta,&fabric);for x in game_args{cmd.arg(expand(x));}if let Some(address)=server{crate::servers::parse_address(address)?;if !crate::servers::supports_quickplay(mc){return Err("Quick Play wymaga Minecraft 1.20 lub nowszego".into())}cmd.arg("--quickPlayMultiplayer").arg(address);}if a.expired(){return Err("Minecraft session expired during preparation. Sign in again; downloaded files are preserved.".into())}
  progress("Uruchamianie procesu Minecraft");let log_path=dir.join("venbu-game.log");if log_path.is_file(){rotate_game_log(&log_path,&dir.join("venbu-game.previous.log"))?;}let log=fs::File::create(&log_path)?;
  let mut log=log;use std::io::Write;writeln!(log,"VENBU_CONTEXT {learning_key}")?;writeln!(log,"VENBU_GC {}",if use_zgc&&major>=21&&plan.ram>=4{"ZGC"}else{"G1"})?;writeln!(log,"VENBU_STARTUP_SAFE_MODE {recovery_mode}")?;writeln!(log,"VENBU_PREPARATION_MS {}",preparation_started.elapsed().as_millis())?;writeln!(log,"VENBU_HEAP_MIB initial={} max={} smart={smart_ram}",plan.initial*1024,plan.ram*1024)?;log.flush()?;
  quiet_game_command(&mut cmd);
@@ -791,12 +795,12 @@ if idx["virtual"]==true||idx["map_to_resources"]==true {for (name,obj) in object
  let mut child=cmd.spawn()?;if let Err(e)=crate::guardian::record_game_process(&child,dir){let _=child.kill();let _=child.wait();return Err(e)}progress("Sprawdzanie startu procesu gry");
  match wait_for_game_window(&mut child,&log_path,&mut progress).unwrap_or(GameStartup::Pending){
   GameStartup::Ready=>{},
-  GameStartup::Pending=>{progress("Proces Minecraft nadal działa; nie potwierdzono responsywnego okna. Sesja pozostaje monitorowana.");return Ok(Some(crate::guardian::monitor(child,dir.to_owned())))},
+  GameStartup::Pending=>{progress("Proces Minecraft nadal działa; nie potwierdzono responsywnego okna. Sesja pozostaje monitorowana.");return Ok(Some(crate::guardian::monitor(child,dir.to_owned(),cap)))},
   GameStartup::Exited(exit)=>{
   if exit.success()||!recovery||crate::diagnostics::known_loader_resolution_failure(&log_path){return Err(format!("Minecraft zakończył proces podczas startu ({exit}). {} Log: {}",crate::diagnostics::inspect(dir).unwrap_or_default(),log_path.display()).into())}
   let mut safe=core;safe.safe_mode=true;
-  let mut retry=Command::new(cmd.get_program());retry.current_dir(dir).args(safe.flags(profile)).arg("-Dvenbu.preferred=0");
-  retry.args(crate::performance::jvm_flags(major,false,plan.ram));retry.args(cmd.get_args().skip(core.flags(profile).len()+1).filter(|arg|!matches!(arg.to_str(),Some("-XX:+UseZGC"|"-XX:+ZGenerational"|"-XX:+UseG1GC"))&&universal_arg.as_ref().is_none_or(|owned|*arg!=owned.as_os_str())));drop(cmd);
+  cap=None;let mut retry=Command::new(cmd.get_program());retry.current_dir(dir).args(safe.flags(profile)).arg("-Dvenbu.preferred=0");
+  retry.args(crate::performance::jvm_flags(major,false,plan.ram));retry.args(cmd.get_args().skip(core.flags(profile).len()+1).filter(|arg|!arg.to_string_lossy().starts_with("-Dvenbu.sessionCap=")&&!arg.to_string_lossy().starts_with("-Dvenbu.backgroundFps=")&&!matches!(arg.to_str(),Some("-XX:+UseZGC"|"-XX:+ZGenerational"|"-XX:+UseG1GC"))&&universal_arg.as_ref().is_none_or(|owned|*arg!=owned.as_os_str())));drop(cmd);
   let first_diagnostic=crate::diagnostics::inspect(dir).unwrap_or_default();
   let failed=dir.join(format!("venbu-game.failed-start-{}.log",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()));
   fs::rename(&log_path,&failed)?;
@@ -809,11 +813,11 @@ if idx["virtual"]==true||idx["map_to_resources"]==true {for (name,obj) in object
   match wait_for_game_window(&mut child,&log_path,&mut progress).unwrap_or(GameStartup::Pending){
    GameStartup::Ready=>{},
    GameStartup::Exited(exit)=>return Err(format!("Start w trybie awaryjnym też zakończony ({exit}).\nPierwsza próba: {first_diagnostic}\nPonowna próba: {}\nLogi: {} oraz {}",crate::diagnostics::inspect(dir).unwrap_or_default(),failed.display(),log_path.display()).into()),
-   GameStartup::Pending=>{progress("Tryb awaryjny: proces nadal działa; nie potwierdzono responsywnego okna.");return Ok(Some(crate::guardian::monitor(child,dir.to_owned())))}
+   GameStartup::Pending=>{progress("Tryb awaryjny: proces nadal działa; nie potwierdzono responsywnego okna.");return Ok(Some(crate::guardian::monitor(child,dir.to_owned(),cap)))}
   }
  }
  }
- Ok(Some(crate::guardian::monitor(child,dir.to_owned())))
+ Ok(Some(crate::guardian::monitor(child,dir.to_owned(),cap)))
 }
 fn quiet_game_command(cmd:&mut Command){
  cmd.stdin(Stdio::null());
