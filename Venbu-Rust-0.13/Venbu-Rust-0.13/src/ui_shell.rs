@@ -320,13 +320,24 @@ pub fn session_manager(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context){
      let seconds=row.since.elapsed().as_secs();
      ui.label(egui::RichText::new(format!("Minecraft · PID {} · {}:{:02}",row.pid,seconds/60,seconds%60)).strong()).on_hover_text(row.dir.display().to_string());
      if let Some((fps,heap))=row.sample{ui.colored_label(crate::theme::accent(ctx),format!("{fps:.0} FPS · JVM {heap:.0} MiB")).on_hover_text(if pl{"Ostatnia próbka Venbu Core"}else{"Last Venbu Core sample"});}
-     if ui.button(if pl{"Przełącz"}else{"Focus"}).clicked(){let _=row.send.try_send(false);}
+     if let Some(cap)=row.cap{
+      ui.label(if pl{"FPS w tle"}else{"Background FPS"});
+      for (v,name) in [(0,if pl{"Wył."}else{"Off"}),(15,"15"),(30,"30"),(60,"60")]{
+       if ui.selectable_label(cap==v,name).clicked()&&cap!=v{
+        if row.send.try_send(crate::guardian::Action::Limit(v)).is_err(){
+         app.status=(if pl{"Sesja jest zajęta. Spróbuj ponownie."}else{"Session busy. Try again."}).to_owned();
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(150));
+       }
+      }
+     }
+     if ui.button(if pl{"Przełącz"}else{"Focus"}).clicked(){let _=row.send.try_send(crate::guardian::Action::Window(false));}
      if ui.button(tr("Folder")).clicked(){if let Err(e)=open_folder(&row.dir){app.status=e;}}
      let key=ui.id().with("close-game");
      let confirm=ctx.data_mut(|d|d.get_temp::<std::time::Instant>(key)).is_some_and(|t|t.elapsed().as_secs()<5);
      let label=match(pl,confirm){(true,true)=>"Potwierdź zamknięcie",(true,false)=>"Zamknij grę",(false,true)=>"Confirm close",_=>"Close game"};
      if ui.button(label).clicked(){
-      if confirm{let _=row.send.try_send(true);ctx.data_mut(|d|d.remove::<std::time::Instant>(key));}
+      if confirm{let _=row.send.try_send(crate::guardian::Action::Window(true));ctx.data_mut(|d|d.remove::<std::time::Instant>(key));}
       else{ctx.data_mut(|d|d.insert_temp(key,std::time::Instant::now()));}
      }
     });
@@ -334,4 +345,14 @@ pub fn session_manager(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context){
   }
  });
  ui.add_space(12.);
+}
+
+pub fn display_memory(ctx:&egui::Context)->(u32,u32){
+ let key=egui::Id::new("venbu-memory-preview");
+ if let Some((at,value))=ctx.data_mut(|d|d.get_temp::<(std::time::Instant,(u32,u32))>(key)){
+  if at.elapsed()<std::time::Duration::from_secs(2){return value}
+ }
+ let value=crate::performance::memory();
+ ctx.data_mut(|d|d.insert_temp(key,(std::time::Instant::now(),value)));
+ value
 }
