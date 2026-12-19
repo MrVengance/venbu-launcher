@@ -125,10 +125,33 @@ pub fn is_root_mod(dir:&Path,m:&ModFile)->bool{m.path.parent()==Some(dir.join("m
 // Show unreadable active runtime files even if no Minecraft version can be inferred.
 fn blocking_metadata(m:&ModFile)->bool{m.enabled&&m.error.is_some()&&!m.ids.contains("venbu_core")}
 pub fn unverified_active(rows:&[ModFile])->Vec<String>{rows.iter().filter(|m|blocking_metadata(m)).take(20).map(|m|format!("{}\n  {}",m.name,m.error.as_deref().unwrap_or("Unknown metadata error"))).collect()}
+fn read_mod_row(path:PathBuf)->ModFile{
+ match describe(&path){
+  Ok(row)=>row,
+  Err(e)=>{
+   let name=path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+   ModFile{path,enabled:active_name(&name),name,ids:BTreeSet::new(),loaders:BTreeSet::new(),
+    mc_rules:Vec::new(),required:BTreeSet::new(),error:Some(e.to_string()),
+    by_loader:BTreeMap::new(),loader_errors:BTreeMap::new(),stamp:None}
+  }
+ }
+}
+fn read_root_batch(mut paths:Vec<PathBuf>,parallel:bool)->R<Vec<ModFile>>{
+ let read=|batch:Vec<PathBuf>|batch.into_iter().map(read_mod_row).collect::<Vec<_>>();
+ if !parallel||paths.len()<2{return Ok(read(paths))}
+ let right=paths.split_off(paths.len().div_ceil(2));
+ std::thread::scope(|scope|->R<Vec<ModFile>>{
+  let worker=scope.spawn(move||read(right));
+  let mut rows=read(paths);
+  rows.extend(worker.join().map_err(|_|"Przerwano odczyt metadanych modów")?);
+  Ok(rows)
+ })
+}
 fn walk<'a>(root:&Path,recursive:bool,active_only:bool,depth:usize,budget:&mut usize,rows:&mut Vec<ModFile>,previous:&HashMap<&Path,&'a ModFile>,hits:&mut Vec<&'a ModFile>)->R<()>{
  if depth>64{return Err("Przekroczono limit 64 poziomów folderów modów".into())}
  if !plain(root)?.is_dir(){return Err("Nieprawidłowy folder mods".into())}
  let mut skipped=0usize;
+ let mut pending=Vec::new();
  for e in fs::read_dir(root)?{let e=e?;if *budget==0{return Err("Przekroczono limit 500 000 wpisów w folderze mods".into())}*budget-=1;
   let path=e.path();
   let meta=match plain(&path){Ok(m)=>m,Err(_)=>continue};
@@ -137,13 +160,19 @@ fn walk<'a>(root:&Path,recursive:bool,active_only:bool,depth:usize,budget:&mut u
   let name=filename.to_string_lossy();
   let enabled=active_name(&name);
   if !meta.is_file()||(!enabled&&disabled_base(&name).is_none()){continue}
-  if rows.len()+hits.len()+skipped>=10000{return Err("Przekroczono limit 10 000 plików modów".into())}
+  if rows.len()+hits.len()+pending.len()+skipped>=10000{return Err("Przekroczono limit 10 000 plików modów".into())}
   if active_only&&!enabled{skipped+=1;continue}
   if let Some(old)=previous.get(path.as_path()){
    if old.stamp.is_some()&&old.stamp==file_stamp(&meta)&&old.error.is_none(){hits.push(*old);continue}
   }
-  match describe(&path){Ok(m)=>rows.push(m),Err(e)=>rows.push(ModFile{path,name:name.into_owned(),enabled,ids:BTreeSet::new(),loaders:BTreeSet::new(),mc_rules:Vec::new(),required:BTreeSet::new(),error:Some(e.to_string()),by_loader:BTreeMap::new(),loader_errors:BTreeMap::new(),stamp:None})}
- }Ok(())
+  if recursive{rows.push(read_mod_row(path));}else{pending.push(path);}
+ }
+ if !pending.is_empty(){
+  let parallel=pending.len()>=12&&crate::performance::logical_cpus()>=4&&crate::performance::memory().1>=6;
+  rows.extend(read_root_batch(pending,parallel)?);
+ }
+ Ok(())
+
 }
 fn scan_impl(dir:&Path,recursive:bool,include_archives:bool,previous:&[ModFile])->R<Vec<ModFile>>{
  Ok(scan_refresh(dir,recursive,include_archives,previous,false)?.unwrap_or_default())
@@ -401,6 +430,26 @@ pub fn install_new(stage:&Path,dst:&Path,files:&[PathBuf])->R<usize>{
   let view=LibraryView::new(rows.clone(),&p,"beta",2);assert_eq!(view.visible.len(),1);assert!(rows[view.visible[0]].ids.contains("beta"));
   assert_eq!(LibraryView::new(rows.clone(),&p,"",3).visible.len(),1);
   assert!(!all.matches(&std::sync::Arc::new((*rows).clone()),&p,"",0));fs::remove_dir_all(p).unwrap();
+ }
+ #[test]fn parallel_descriptors_preserve_errors_and_order(){
+  let p=root();
+  let mut paths=Vec::new();
+  for i in 0..15{
+   let path=p.join("mods").join(format!("{i}.jar"));
+   if i==6{fs::write(&path,b"broken").unwrap()}else{jar(&path,&format!("alpha{i}"))}
+   paths.push(path);
+  }
+  for count in [0,1,2,12,15]{
+   let serial=read_root_batch(paths[..count].to_vec(),false).unwrap();
+   let parallel=read_root_batch(paths[..count].to_vec(),true).unwrap();
+   assert_eq!(serial.len(),parallel.len());
+   for (a,b) in serial.iter().zip(&parallel){
+    assert_eq!(a.path,b.path);assert_eq!(a.ids,b.ids);assert_eq!(a.error,b.error);
+   }
+   assert_eq!(preflight_rows(&serial,"1.21.4","fabric"),preflight_rows(&parallel,"1.21.4","fabric"));
+  }
+  assert_eq!(scan_active_root(&p).unwrap().iter().filter(|m|m.error.is_some()).count(),1);
+  fs::remove_dir_all(p).unwrap();
  }
  #[test]fn selected_metadata_matches_owned_projection(){
   let p=root();
