@@ -3,6 +3,10 @@ use super::{App,egui,tr,ui_shell};
 pub const CURRENT:&str=env!("CARGO_PKG_VERSION");
 struct Release{version:&'static str,title:(&'static str,&'static str),notes:&'static [(&'static str,&'static str)]}
 const RELEASES:&[Release]=&[
+ Release{version:"3.3.0",title:("Venbu 3.3 — sesje i wydajność","Venbu 3.3 — sessions and performance"),notes:&[
+ ("Narzędzia pokazują sesje, czas działania i ostatnie pomiary Core. Możesz przełączać okna i prosić grę o zamknięcie.","Tools shows running sessions, uptime and the latest Core samples. Switch windows or request game shutdown."),
+ ("Wydajność: opcjonalny lekki GRAJ+, pobieranie profilu Fabric w tle i podział zasobów procesora podczas startu.","Performance: optional light PLAY+, background Fabric profile loading and session-aware startup workers."),
+ ("Sprawdzanie duplikatów, włączanie zgodnych modów i wskazówki Mixin.","Check duplicates, enable compatible mods and inspect Mixin hints.")]},
  Release{version:"3.2.1",title:("Venbu 3.2.1 — GUI 4.0","Venbu 3.2.1 — GUI 4.0"),notes:&[
  ("Nawigacja u góry i stały dolny pasek GRAJ / GRAJ+ z liczbą sesji.","Top navigation and a persistent PLAY / PLAY+ bar with the active session count."),
  ("Kafelki profili wydajności, przełączniki i podgląd limitu RAM z objaśnieniami.","Performance profile tiles, switches and a RAM limit preview with contextual help.")]},
