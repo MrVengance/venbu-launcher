@@ -1,2 +1,12 @@
-pluginManagement { repositories { maven { url = 'https://maven.fabricmc.net/' }; mavenCentral(); gradlePluginPortal() } }
+pluginManagement { repositories {
+  maven {
+   name = 'CentralMirror'
+   url = uri('https://maven-central.storage-download.googleapis.com/maven2/')
+   content {
+    includeGroupByRegex 'com[.]fasterxml[.].*'
+    includeGroupByRegex 'org[.]jetbrains([.].*)?'
+    includeGroup 'com.fasterxml'
+   }
+  }
+  maven { url = 'https://maven.fabricmc.net/' }; mavenCentral(); gradlePluginPortal() } }
 rootProject.name = 'venbu-core'
