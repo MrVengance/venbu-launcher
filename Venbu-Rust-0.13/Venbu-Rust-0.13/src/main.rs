@@ -46,8 +46,8 @@ use std::{path::{Path,PathBuf},process::Command,sync::mpsc};
 const DEFAULT_CLIENT_ID:&str="2f41395c-123b-40c7-bdac-893059b5b223";
 #[derive(Serialize,Deserialize,Clone)]
 #[serde(default)]
-struct Config { reduce_motion:bool, theme:u8, theme_accent:[u8;3], theme_background:[u8;3], auto_update_mods:bool, last_seen_changelog:String, servers:Vec<servers::Server>, isolate_versions:bool, remember_accounts:bool, ui_zoom:f32, onboarding_done:bool, language:i18n::Language, selected_folder:Option<PathBuf>, instances:std::collections::BTreeMap<String,PathBuf>, known_folders:Vec<PathBuf>, folder_names:std::collections::BTreeMap<PathBuf,String>, forgotten_folders:Vec<PathBuf>, mc:String, fabric:bool, quilt:bool, forge:bool, neo:bool, ram:u32, smart_ram:bool,background_fps:u32,copy_disabled:bool, zgc:bool, profile:usize, close:bool, reopen_after_game:bool, instance:PathBuf, command:PathBuf, client_id:String, auto_prepare_updates:bool, include_previews:bool, apply_profile_on_launch:bool, core:performance::CoreSettings }
-impl Default for Config { fn default()->Self { Self{reduce_motion:false,theme:0,theme_accent:[255,195,22],theme_background:[17,18,20],auto_update_mods:false,last_seen_changelog:String::new(),servers:vec![],isolate_versions:false,remember_accounts:false,ui_zoom:1.0,onboarding_done:false,language:i18n::Language::default(),selected_folder:None,instances:Default::default(),known_folders:Vec::new(),folder_names:Default::default(),forgotten_folders:Vec::new(),mc:"1.21.4".into(),fabric:true,quilt:false,forge:false,neo:false,ram:4,smart_ram:true,background_fps:30,copy_disabled:false,zgc:false,profile:0,close:true,reopen_after_game:true,instance:base().join("instance"),command:PathBuf::new(),client_id:DEFAULT_CLIENT_ID.into(),auto_prepare_updates:false,include_previews:false,apply_profile_on_launch:false,core:Default::default()} } }
+struct Config { reduce_motion:bool, theme:u8, theme_accent:[u8;3], theme_background:[u8;3], auto_update_mods:bool, last_seen_changelog:String, servers:Vec<servers::Server>, isolate_versions:bool, remember_accounts:bool, ui_zoom:f32, onboarding_done:bool, language:i18n::Language, selected_folder:Option<PathBuf>, instances:std::collections::BTreeMap<String,PathBuf>, known_folders:Vec<PathBuf>, folder_names:std::collections::BTreeMap<PathBuf,String>, forgotten_folders:Vec<PathBuf>, mc:String, fabric:bool, quilt:bool, forge:bool, neo:bool, ram:u32, smart_ram:bool,background_fps:u32,copy_disabled:bool,light_session:bool,warm_start:bool, zgc:bool, profile:usize, close:bool, reopen_after_game:bool, instance:PathBuf, command:PathBuf, client_id:String, auto_prepare_updates:bool, include_previews:bool, apply_profile_on_launch:bool, core:performance::CoreSettings }
+impl Default for Config { fn default()->Self { Self{reduce_motion:false,theme:0,theme_accent:[255,195,22],theme_background:[17,18,20],auto_update_mods:false,last_seen_changelog:String::new(),servers:vec![],isolate_versions:false,remember_accounts:false,ui_zoom:1.0,onboarding_done:false,language:i18n::Language::default(),selected_folder:None,instances:Default::default(),known_folders:Vec::new(),folder_names:Default::default(),forgotten_folders:Vec::new(),mc:"1.21.4".into(),fabric:true,quilt:false,forge:false,neo:false,ram:4,smart_ram:true,background_fps:30,copy_disabled:false,light_session:false,warm_start:false,zgc:false,profile:0,close:true,reopen_after_game:true,instance:base().join("instance"),command:PathBuf::new(),client_id:DEFAULT_CLIENT_ID.into(),auto_prepare_updates:false,include_previews:false,apply_profile_on_launch:false,core:Default::default()} } }
 impl Config {
  fn normalize(&mut self){self.theme=self.theme.min(4);self.ui_zoom=if self.ui_zoom.is_finite(){self.ui_zoom.clamp(0.85,1.3)}else{1.0};if self.client_id.trim().is_empty(){self.client_id=DEFAULT_CLIENT_ID.into();}self.ram=self.ram.clamp(2,16);self.profile=self.profile.min(3);self.apply_profile_on_launch=false;self.zgc=false;let recovery=self.core.safe_mode;let target=0;self.core=performance::CoreSettings::managed();self.core.safe_mode=recovery;self.core.target_fps=target;if [self.fabric,self.quilt,self.forge,self.neo].into_iter().filter(|v|*v).count()>1{self.fabric=false;self.quilt=false;self.forge=false;self.neo=false;}if self.mc.is_empty()||self.mc=="."||self.mc==".."||self.mc.len()>80||!self.mc.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'.'|b'-'|b'_'|b'+')){self.mc="1.21.4".into();}}
  fn key(&self)->String {format!("{}-{}",if self.neo{"neoforge"}else if self.forge{"forge"}else if self.quilt{"quilt"}else if self.fabric{"fabric"}else{"vanilla"},self.mc.replace(|c:char|!c.is_ascii_alphanumeric()&&c!='.'&&c!='-',"_"))}
@@ -165,8 +165,8 @@ impl App {
    let mut updated_receipts=Vec::new();
    if parallel{
     let _=tx.send(Event::Status("Przygotowywanie osobnej sesji Minecraft…".into()));
-    match instances::clone_for_play(&cfg.instance,&base().join("sessions"),cfg.copy_disabled){
-     Ok(dir)=>{cfg.instance=dir;cfg.auto_update_mods=false;cfg.apply_profile_on_launch=false;},
+    match instances::clone_session(&cfg.instance,&base().join("sessions"),cfg.copy_disabled,cfg.light_session){
+     Ok(dir)=>{timings.push(("GRAJ+ · kopia sesji",phase_start.elapsed()));phase_start=std::time::Instant::now();cfg.instance=dir;cfg.auto_update_mods=false;cfg.apply_profile_on_launch=false;},
      Err(e)=>{let _=tx.send(Event::GameStarted(Err(format!("Nie udało się przygotować dodatkowej sesji: {e}")),cfg.instance.clone()));return;}
     }
    }
@@ -352,6 +352,13 @@ if let Some(rx)=&self.rx {match rx.try_recv(){
  self.poll_discovery(ctx);
  self.poll_updates(ctx);
  self.update_banner(ctx);
+ if self.cfg.warm_start&&self.cfg.fabric&&self.cfg.onboarding_done&&self.work.is_none()&&focused{
+  let id=egui::Id::new("warm-fabric-version");
+  let warm=ctx.data_mut(|d|{
+   if d.get_temp::<String>(id).as_ref()==Some(&self.cfg.mc){false}else{d.insert_temp(id,self.cfg.mc.clone());true}
+  });
+  if warm{engine::warm_fabric(self.cfg.mc.clone());}
+ }
  ui_shell::navigation(self,ctx);
  if self.cfg.onboarding_done{ui_shell::login_panel(self,ctx);}
  self.notifications.observe(&self.status,self.work.is_some()||self.rx.is_some());
@@ -387,6 +394,23 @@ impl App{
  ui.horizontal(|ui|{
   ui.label(egui::RichText::new(format!("{} / {}",tr("Mody"),&browsing)).size(20.).strong());
   ui.colored_label(theme::accent(ctx),tr("Aktualna wersja"));
+  let pl=self.cfg.language==i18n::Language::Pl;
+  if ui.button(if pl{"Duplikaty"}else{"Duplicates"}).clicked(){
+   let mut ids=std::collections::BTreeMap::<String,Vec<String>>::new();
+   for item in rows.iter().filter(|r|r.enabled&&mod_library::is_root_mod(&active_dir,r)){
+    for id in &item.ids{ids.entry(id.clone()).or_default().push(item.name.clone());}
+   }
+   let conflicts=ids.into_iter().filter(|(_,names)|names.len()>1).map(|(id,names)|format!("{id} · {}",names.join(", "))).collect::<Vec<_>>();
+   self.status=if conflicts.is_empty(){(if pl{"Brak powtarzających się ID w aktywnych modach głównego folderu."}else{"No duplicate IDs in active root mods."}).to_string()}else{conflicts.join("\n")};
+   self.status_open=true;self.status_page=0;
+  }
+  if loader!="vanilla"&&ui.add_enabled(self.import_idle()&&self.mod_scan.is_none()&&mod_sets::owned_instance(&active_dir,&base()),egui::Button::new(if pl{"Włącz zgodne"}else{"Enable compatible"})).clicked(){
+   let dir=active_dir.clone();let mc=browsing.clone();
+   self.operation(ctx,"Mod Manager",move||{
+    guardian::ensure_game_stopped(&dir).map_err(|e|e.to_string())?;
+    mod_library::enable_compatible_version(&dir,loader,&mc).map_err(|e|e.to_string())
+   });
+  }
  });
   ui.horizontal_wrapped(|ui|{
  ui.label(egui::RichText::new(loader).strong());
@@ -477,6 +501,8 @@ impl App{
      changed|=ui_shell::toggle(ui,if pl{"GRAJ+ · kopiuj wyłączone mody"}else{"PLAY+ · copy disabled mods"},&mut self.cfg.copy_disabled);
      if ui.rect_contains_pointer(ui.min_rect()){help=if pl{"Wyłącz tę opcję, aby pomijać nieaktywne mody przy tworzeniu dodatkowej sesji. Oryginały pozostaną na dysku."}else{"Skip inactive mods when preparing a second session. The original files stay on disk."};}
     });
+    changed|=ui_shell::toggle(ui,if pl{"Lekki GRAJ+ · bez paczek i shaderów"}else{"Light PLAY+ · skip packs and shaders"},&mut self.cfg.light_session);
+    changed|=ui_shell::toggle(ui,if pl{"Przygotuj profil Fabric w tle"}else{"Preload Fabric profile"},&mut self.cfg.warm_start);
     ui.small(if pl{"Zmiany dotyczą kolejnego uruchomienia."}else{"Changes apply on the next launch."});
    });
    ui.vertical(|ui|{
@@ -494,6 +520,7 @@ impl App{
   ui.add_space(12.);performance_ui::show(self,ui,ctx);
  },2=>{portable_profile::show(self,ui,ctx);ui.add_space(8.);sync_bundle::show(self,ui,ctx);},_=>{packs::show(self,ui,ctx);}}
  },3=>{
+ ui_shell::session_manager(self,ui,ctx);
  ui_shell::panel(ui,|ui|{ui.heading(tr("Diagnostyka"));ui.vertical(|ui|{
  repair_ui::show(self,ui,ctx);
  if ui.add_enabled(self.import_idle()&&self.mod_scan.is_none(),egui::Button::new(tr("Analiza Smart Guardian"))).clicked(){let dir=self.cfg.active();let mc=self.cfg.mc.clone();let loader=if self.cfg.neo{"neoforge"}else if self.cfg.forge{"forge"}else if self.cfg.quilt{"quilt"}else if self.cfg.fabric{"fabric"}else{"vanilla"};self.operation(ctx,"Smart Guardian…",move||diagnostics::guardian_report(&dir,&mc,loader));}
