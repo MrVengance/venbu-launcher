@@ -3,9 +3,10 @@ pluginManagement { repositories {
    name = 'CentralMirror'
    url = uri('https://maven-central.storage-download.googleapis.com/maven2/')
    content {
-    includeGroupByRegex 'com[.]fasterxml[.].*'
-    includeGroupByRegex 'org[.]jetbrains([.].*)?'
-    includeGroup 'com.fasterxml'
+    excludeGroupByRegex 'net[.]fabricmc([.].*)?'
+    excludeGroup 'fabric-loom'
+    excludeGroup 'com.mojang'
+    excludeGroup 'net.minecraft'
    }
   }
   maven { url = 'https://maven.fabricmc.net/' }; mavenCentral(); gradlePluginPortal() } }
