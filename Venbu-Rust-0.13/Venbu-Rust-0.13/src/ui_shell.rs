@@ -98,20 +98,24 @@ pub fn navigation(app:&mut App,ctx:&egui::Context){
  egui::TopBottomPanel::top("nav").resizable(false).frame(egui::Frame::new().fill(ctx.style().visuals.panel_fill).inner_margin(10)).show(ctx,|ui|{
   ui.horizontal(|ui|{
    ui.image((app.logo.id(),egui::vec2(34.,34.)));
-   ui.label(egui::RichText::new("VENBU").size(21.).strong().color(egui::Color32::WHITE));
-   ui.add_space(5.);ui.label(egui::RichText::new(concat!("v",env!("CARGO_PKG_VERSION"))).size(12.).color(MUTED));
-   if ui.small_button(tr("Co nowego?")).on_hover_text(tr("Historia aktualizacji")).clicked(){app.changelog_open=true;app.changelog_all=true;}
+   ui.label(egui::RichText::new("VENBU").size(23.).strong().italics().color(crate::theme::accent(ctx)));
+   let wide=ui.available_width()>850.;
+   let space=(ui.available_width()-if wide{345.}else{215.}).max(275.).min(690.);
+   ui.scope(|ui|{
+    ui.spacing_mut().item_spacing.x=3.;
+    for (i,title,weight) in [(0,tr("Graj"),0.14),(2,tr("Ustawienia"),0.24),(1,tr("Mody"),0.15),(3,tr("Narzędzia"),0.22),(4,tr("Aktualizacje"),0.25)]{
+     if slant(ui,&title.to_uppercase(),space*weight,38.,app.tab==i,true).clicked(){app.tab=i;}
+    }
+   });
    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
     ui.spacing_mut().item_spacing.x=4.;
     if window_control(ui,2,maximized).clicked(){ctx.send_viewport_cmd(egui::ViewportCommand::Close);}
     if window_control(ui,1,maximized).clicked(){ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));}
     if window_control(ui,0,maximized).clicked(){ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));}
     ui.add_space(7.);ui.separator();ui.add_space(7.);
-    let ready=app.can_play();
-    if button(ui,if app.sessions.active()>0{tr("GRAJ +")}else{tr("GRAJ")},0,152.,38.,true,ready).on_hover_text(if ready{if app.sessions.active()>0{tr("GRAJ +")}else{tr("GRAJ")}}else if app.account.as_ref().is_none_or(|a|a.expired()){tr("Zaloguj się do Microsoft, aby zagrać.")}else{tr("W TOKU")}).clicked(){app.play();}
     let nick=app.account.as_ref().map(|a|a.name.as_str()).unwrap_or(tr("Nie zalogowano")).to_owned();
     let nick_short=nick.chars().take(24).collect::<String>();
-    if button(ui,&nick_short,8,174.,36.,false,true).on_hover_text(nick).clicked(){app.tab=0;app.dashboard.page=2;}
+    if button(ui,&nick_short,8,if wide{155.}else{65.},36.,false,true).on_hover_text(nick).clicked(){app.tab=0;app.dashboard.page=2;}
     let width=ui.available_width().max(0.);
     if width>0.{
      let (_,drag)=ui.allocate_exact_size(egui::vec2(width,48.),egui::Sense::click_and_drag());
@@ -122,24 +126,65 @@ pub fn navigation(app:&mut App,ctx:&egui::Context){
   });
  });
 }
+fn slant(ui:&mut egui::Ui,name:&str,w:f32,h:f32,selected:bool,enabled:bool)->egui::Response{
+ let (r,response)=ui.allocate_exact_size(egui::vec2(w,h),if enabled{egui::Sense::click()}else{egui::Sense::hover()});
+ let p=ui.painter_at(r);let accent=crate::theme::accent(ui.ctx());
+ let hot=enabled&&(response.hovered()||response.has_focus());
+ let base=if selected&&enabled{accent}else{ui.visuals().widgets.inactive.bg_fill};
+ let fill=if hot{crate::theme::blend(base,egui::Color32::WHITE,0.12)}else{base};
+ let ink=if !enabled{MUTED}else if selected{crate::theme::ink(fill)}else if hot{accent}else{ui.visuals().text_color()};
+ let dx=egui::vec2(7.,0.);
+ p.add(egui::Shape::convex_polygon(vec![r.left_top()+dx,r.right_top(),r.right_bottom()-dx,r.left_bottom()],fill,if response.has_focus(){egui::Stroke::new(1.5,ink)}else{egui::Stroke::NONE}));
+ let size=((w-14.)/(name.chars().count().max(1) as f32*0.68)).clamp(10.,if h>42.{19.}else{15.});
+ let mut job=egui::text::LayoutJob::default();
+ job.append(name,0.,egui::TextFormat{font_id:egui::FontId::proportional(size),color:ink,italics:true,..Default::default()});
+ let g=p.layout_job(job);
+ if g.size().x>w-10.{fit_text(&p,r.shrink2(egui::vec2(5.,0.)),name,size,ink,false);}
+ else{let pos=r.center()-g.size()*0.5;p.galley(pos,g.clone(),ink);p.galley(pos+egui::vec2(0.55,0.),g,ink);}
+ response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,enabled,name));
+ response.on_hover_text(name)
+}
 pub fn sidebar(app:&mut App,ctx:&egui::Context){
- egui::SidePanel::left("venbu-sidebar").resizable(false).exact_width(192.).frame(egui::Frame::new().fill(ctx.style().visuals.extreme_bg_color).inner_margin(12)).show(ctx,|ui|{
-  ui.add_space(12.);
-  for(i,name)in [tr("Graj"),tr("Mody"),tr("Ustawienia"),tr("Narzędzia"),tr("Aktualizacje")].iter().enumerate(){
-   if i==2{ui.add_space(12.);ui.separator();ui.add_space(8.);}
-   let(rect,response)=ui.allocate_exact_size(egui::vec2(ui.available_width(),42.),egui::Sense::click());
-   let p=ui.painter_at(rect);let active=app.tab==i;let accent=crate::theme::accent(ctx);let color=if active{egui::Color32::WHITE}else{MUTED};
-   let hover=response.hovered()&&!active;let alpha=if crate::theme::motion(ctx){ctx.animate_bool_with_time(response.id.with("nav-hover"),hover,0.10)}else if hover{1.}else{0.};
-   if active{p.rect_filled(rect,7.,crate::theme::accent_surface(ui));p.rect_filled(egui::Rect::from_min_size(rect.left_top()+egui::vec2(0.,8.),egui::vec2(3.,26.)),1.,accent);}
-   else if alpha>0.{p.rect_filled(rect,7.,crate::theme::blend(ui.visuals().extreme_bg_color,ui.visuals().widgets.inactive.bg_fill,alpha));}
-   if response.has_focus(){p.rect_stroke(rect.shrink(1.),6.,egui::Stroke::new(1.5,accent),egui::StrokeKind::Inside);}
-   draw_icon(&p,egui::pos2(rect.left()+22.,rect.center().y),i,if active{accent}else{color},18.);
-   fit_text(&p,egui::Rect::from_min_max(egui::pos2(rect.left()+43.,rect.top()),rect.right_bottom()-egui::vec2(8.,0.)),name,15.,color,true);
-   response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,true,*name));
-   let response=response.on_hover_text(*name);if response.clicked(){app.tab=i;}ui.add_space(2.);
-  }
-  ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT),|ui|{ui.label(egui::RichText::new("Minecraft: Java Edition").size(11.).color(MUTED));ui.label(egui::RichText::new("Venbu Launcher").size(13.).strong());ui.separator();});
+ egui::TopBottomPanel::bottom("venbu-launch-bar").resizable(false).frame(egui::Frame::new().fill(ctx.style().visuals.extreme_bg_color).inner_margin(9)).show(ctx,|ui|{
+  ui.horizontal(|ui|{
+   if ui.button(egui::RichText::new(concat!("v",env!("CARGO_PKG_VERSION"))).strong()).on_hover_text(tr("Co nowego?")).clicked(){app.changelog_open=true;app.changelog_all=true;}
+   ui.separator();
+   let ready=app.can_play();let plus=app.sessions.active()>0;
+   ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
+    let label=if plus{tr("GRAJ +")}else{tr("GRAJ")};
+    let w=(ui.available_width()*0.30).clamp(126.,230.);
+    let action=slant(ui,label,w,46.,true,ready);
+    if action.clicked(){app.play();}
+    if !ready{action.on_hover_text(if app.account.as_ref().is_none_or(|a|a.expired()){tr("Zaloguj się do Microsoft, aby zagrać.")}else{tr("W TOKU")});}
+    if ui.button(tr("Wersje i konto")).clicked(){app.tab=0;app.dashboard.page=2;}
+    let summary=format!("{}  ·  Minecraft {}  ·  {}: {}",app.cfg.label(&app.cfg.active()),app.cfg.mc,tr("Aktywne sesje"),app.sessions.active());
+    ui.add(egui::Label::new(egui::RichText::new(&summary).strong()).truncate()).on_hover_text(summary);
+   });
+  });
  });
+}
+pub fn toggle(ui:&mut egui::Ui,label:&str,value:&mut bool)->bool{
+ let (rect,mut r)=ui.allocate_exact_size(egui::vec2(ui.available_width(),40.),egui::Sense::click());
+ if r.clicked(){*value=!*value;r.mark_changed();}
+ let p=ui.painter_at(rect);let accent=crate::theme::accent(ui.ctx());
+ if r.hovered()||r.has_focus(){p.rect_filled(rect,7.,ui.visuals().widgets.hovered.bg_fill);}
+ let pos=rect.right_center()-egui::vec2(32.,0.);
+ let track=egui::Rect::from_center_size(pos,egui::vec2(44.,24.));
+ let fill=if *value{accent}else{egui::Color32::from_gray(72)};
+ p.rect_filled(track,12.,fill);
+ let t=if crate::theme::motion(ui.ctx()){ui.ctx().animate_bool_with_time(r.id,*value,0.12)}else if *value{1.}else{0.};
+ p.circle_filled(pos+egui::vec2(-10.+20.*t,0.),9.,if *value{crate::theme::ink(fill)}else{egui::Color32::WHITE});
+ fit_text(&p,egui::Rect::from_min_max(rect.left_top()+egui::vec2(8.,0.),rect.right_bottom()-egui::vec2(64.,0.)),label,14.,ui.visuals().text_color(),true);
+ r.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Checkbox,true,label));
+ r.on_hover_text(label).changed()
+}
+pub fn profiles(ui:&mut egui::Ui,profile:&mut usize)->bool{
+ let mut changed=false;
+ let w=((ui.available_width()-3.*ui.spacing().item_spacing.x)/4.).max(20.);
+ ui.horizontal(|ui|{for (i,label) in [tr("Najwięcej FPS"),tr("Rywalizacja"),tr("Zbalansowany"),tr("Własny")].iter().enumerate(){
+ if slant(ui,label,w,50.,*profile==i,true).clicked(){*profile=i;changed=true;}
+ }});
+ changed
 }
 pub fn subnav(ui:&mut egui::Ui,page:&mut usize,labels:&[&str]){
  let width=((ui.available_width()-ui.spacing().item_spacing.x*labels.len().saturating_sub(1) as f32)/labels.len().max(1) as f32).clamp(24.,245.);
