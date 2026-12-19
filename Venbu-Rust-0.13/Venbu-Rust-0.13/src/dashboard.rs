@@ -47,7 +47,7 @@ impl App{
    ui_shell::hero(ui,self,loader,mapped);
    let pl=self.cfg.language==super::i18n::Language::Pl;
    let active=self.sessions.active();
-   let (total,available)=super::performance::memory();
+   let (total,available)=ui_shell::display_memory(ctx);
    let limit=super::performance::session_limit(total,available,self.cfg.ram,self.cfg.smart_ram,active);
    let cap=super::performance::plan(total,available,0,Some(limit),false).ram;
    let bg=if mapped&&!self.cfg.core.safe_mode&&matches!(self.cfg.background_fps,15|30|60){format!("{} FPS",self.cfg.background_fps)}else{String::from("—")};
