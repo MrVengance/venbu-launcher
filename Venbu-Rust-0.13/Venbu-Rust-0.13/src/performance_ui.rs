@@ -2,18 +2,18 @@
 use super::{App,egui,tr,benchmark,performance,ui_shell};
 use std::{path::PathBuf,sync::mpsc,time::Duration};
 #[derive(Clone,Debug,PartialEq,Eq)]
-struct Context{dir:PathBuf,mc:String,key:String,ram_limit:u32,smart:bool}
+struct Context{dir:PathBuf,mc:String,key:String,ram_limit:u32,smart:bool,active:usize}
 struct Snapshot{available:u32,total:u32,mods:usize,plan:performance::Plan,report:Result<benchmark::Report,String>,history:Vec<benchmark::SessionRecord>}
 #[derive(Default)]
 pub struct State{pending:Option<(Context,mpsc::Receiver<Snapshot>)>,snapshot:Option<(Context,Snapshot)>}
 fn capture(c:&Context)->Snapshot{
  let(total,available)=performance::memory();let mods=performance::mod_count(&c.dir);
- Snapshot{available,total,mods,plan:performance::configured_plan(total,available,mods,c.ram_limit,c.smart,false),report:benchmark::report(&c.dir),history:benchmark::history_for(&c.dir,&super::base().join("benchmark-history"))}
+ Snapshot{available,total,mods,plan:performance::configured_plan(total,available,mods,performance::session_limit(total,available,c.ram_limit,c.smart,c.active),c.smart,false),report:benchmark::report(&c.dir),history:benchmark::history_for(&c.dir,&super::base().join("benchmark-history"))}
 }
 fn plot(ui:&mut egui::Ui,label:&str,data:&[(f64,f64)],index:usize){
  let height=130.;let width=ui.available_width().max(1.);
  if width<110.{ui.label(label);return}
- let(rect,response)=ui.allocate_exact_size(egui::vec2(width,height),egui::Sense::hover());let p=ui.painter_at(rect);
+ let(rect,response)=ui.allocate_exact_size(egui::vec2(width,height),egui::Sense::hover());if !ui.is_rect_visible(rect){return}let p=ui.painter_at(rect);
  p.rect_filled(rect,6.,ui.visuals().extreme_bg_color);
  let r=egui::Rect::from_min_max(rect.left_top()+egui::vec2(54.,27.),rect.right_bottom()-egui::vec2(12.,23.));
  let value=|v:&(f64,f64)|if index==0{v.0}else{v.1};
@@ -23,14 +23,14 @@ fn plot(ui:&mut egui::Ui,label:&str,data:&[(f64,f64)],index:usize){
  let point=|i:usize,v:f64|egui::pos2(r.left()+r.width()*i as f32/(data.len().saturating_sub(1).max(1) as f32),r.bottom()-r.height()*(v/max).clamp(0.,1.) as f32);
  let stroke=egui::Stroke::new(1.6,if index==0{super::theme::accent(ui.ctx())}else{ui_shell::GREEN});
  if data.len()==1{p.circle_filled(point(0,value(&data[0])),3.,stroke.color);}else{
-  let points=data.iter().enumerate().map(|(i,v)|point(i,value(v))).collect::<Vec<_>>();if points.len()>=2{p.with_clip_rect(r).add(egui::Shape::line(points,stroke));}
+  let points=plot_indices(data,index,r.width().ceil() as usize).into_iter().map(|i|point(i,value(&data[i]))).collect::<Vec<_>>();if points.len()>=2{p.with_clip_rect(r).add(egui::Shape::line(points,stroke));}
  }
  p.text(egui::pos2(r.left(),rect.bottom()-6.),egui::Align2::LEFT_BOTTOM,"1",egui::FontId::proportional(11.),ui_shell::MUTED);
  p.text(egui::pos2(r.right(),rect.bottom()-6.),egui::Align2::RIGHT_BOTTOM,format!("{}",data.len()),egui::FontId::proportional(11.),ui_shell::MUTED);
  if let Some(pos)=response.hover_pos().filter(|pos|r.contains(*pos)){if !data.is_empty(){let i=(((pos.x-r.left())/r.width()).clamp(0.,1.)*(data.len().saturating_sub(1) as f32)).round() as usize;let at=point(i,value(&data[i]));p.with_clip_rect(r).line_segment([egui::pos2(at.x,r.top()),egui::pos2(at.x,r.bottom())],egui::Stroke::new(1.,ui_shell::MUTED));p.circle_filled(at,3.5,stroke.color);response.on_hover_text(format!("#{} · {}: {:.2}",i+1,label,value(&data[i])));}}
 }
 pub fn show(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context){
- let current=Context{dir:app.cfg.active(),mc:app.cfg.mc.clone(),key:app.cfg.key(),ram_limit:app.cfg.ram,smart:app.cfg.smart_ram};
+ let current=Context{dir:app.cfg.active(),mc:app.cfg.mc.clone(),key:app.cfg.key(),ram_limit:app.cfg.ram,smart:app.cfg.smart_ram,active:app.sessions.active()};
  let idle=app.import_idle()&&app.mod_scan.is_none();
  let state=&mut app.performance_view;
  if state.snapshot.as_ref().is_some_and(|(c,_)|c!=&current){state.snapshot=None;}
@@ -64,6 +64,38 @@ pub fn show(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context){
 }
 
 #[cfg(test)]pub(crate) fn populate_test(app:&mut App){
- let current=Context{dir:app.cfg.active(),mc:app.cfg.mc.clone(),key:app.cfg.key(),ram_limit:app.cfg.ram,smart:app.cfg.smart_ram};
+ let current=Context{dir:app.cfg.active(),mc:app.cfg.mc.clone(),key:app.cfg.key(),ram_limit:app.cfg.ram,smart:app.cfg.smart_ram,active:app.sessions.active()};
  app.performance_view.snapshot=Some((current,Snapshot{available:18,total:32,mods:30,plan:performance::configured_plan(32,18,30,4,true,false),report:Ok(benchmark::Report{current:vec![(120.,8.3),(110.,9.1),(160.,6.25)],previous:vec![(100.,10.)],summary:"Synthetic layout fixture only — not benchmark evidence.".into()}),history:vec![]}));
+}
+
+fn plot_indices(data:&[(f64,f64)],index:usize,width:usize)->Vec<usize>{
+ let width=width.max(1);
+ if data.len()<=width.saturating_mul(2){return (0..data.len()).collect()}
+ let mut result=Vec::with_capacity(width*2+2);
+ result.push(0);
+ let get=|i:usize|if index==0{data[i].0}else{data[i].1};
+ for column in 0..width{
+  let start=column*data.len()/width;
+  let end=(column+1)*data.len()/width;
+  let(mut lo,mut hi)=(start,start);
+  for i in start+1..end{
+   if get(i)<get(lo){lo=i}
+   if get(i)>get(hi){hi=i}
+  }
+  for i in [lo.min(hi),lo.max(hi)]{if result.last()!=Some(&i){result.push(i);}}
+ }
+ let end=data.len()-1;if result.last()!=Some(&end){result.push(end)}
+ result
+}
+#[test]
+fn dense_plots_keep_spikes_and_dips(){
+ let mut data=vec![(180.,5.);2000];
+ data[301]=(12.,92.);data[302]=(250.,3.);
+ for k in 0..2{
+  let ids=plot_indices(&data,k,100);
+  assert!(ids.len()<=202&&ids.contains(&301)&&ids.contains(&302));
+  assert!(ids.windows(2).all(|p|p[0]<p[1]));
+  assert_eq!(ids.first(),Some(&0));assert_eq!(ids.last(),Some(&1999));
+ }
+ assert!(plot_indices(&[],0,0).is_empty());
 }
