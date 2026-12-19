@@ -39,7 +39,7 @@ public abstract class RenderMixin {
  @Unique private long venbu$lastCpu=-1;
  @Unique private final boolean venbu$gpuEnabled=venbu$metrics&&Boolean.getBoolean("venbu.gpuTiming");
  @Unique private GpuTimer venbu$gpu;
- @Unique private boolean venbu$timing,venbu$wasActive,venbu$chunkArmed;
+ @Unique private boolean venbu$timing,venbu$wasActive,venbu$chunkArmed,venbu$hadBudget;
  @Unique private java.lang.ref.WeakReference<Object> venbu$lastWorld=new java.lang.ref.WeakReference<>(null);
  @Unique private int venbu$effectiveTarget=120,venbu$lastMask=-1,venbu$actualMask;
 
@@ -128,8 +128,8 @@ public abstract class RenderMixin {
   // hidden throttle. Never constrain uploads on multiplayer or Sodium.
   if(venbu$smartChunks&&active&&(venbu$actualMask&ModulePolicy.CHUNKS)!=0&&mc.isInSingleplayer()){
    ChunkUploadBudget.arm(venbu$effectiveTarget,venbu$controller.p95,venbu$coordinator.kind()==PerformanceCoordinator.CPU);
-   venbu$chunkArmed=true;
-  }
+   venbu$chunkArmed=true;venbu$hadBudget=true;
+  }else if(venbu$hadBudget){ChunkUploadBudget.disarm();venbu$hadBudget=false;}
   if(venbu$gpu!=null)venbu$gpu.begin(active,now);
   venbu$timing=venbu$profile&&active;
   if(venbu$timing)venbu$renderStart=System.nanoTime();
@@ -137,7 +137,7 @@ public abstract class RenderMixin {
  @Unique private long venbu$cpuTime(){if(venbu$threadCpu==null||!venbu$threadCpu.isCurrentThreadCpuTimeSupported()||!venbu$threadCpu.isThreadCpuTimeEnabled())return -1;return venbu$threadCpu.getCurrentThreadCpuTime();}
  @Inject(method="render",at=@At("RETURN"))
  private void venbu$renderEnd(boolean tick,CallbackInfo ci){
-  if(venbu$chunkArmed){ChunkUploadBudget.disarm();venbu$chunkArmed=false;}
+  if(venbu$chunkArmed){ChunkUploadBudget.finishFrame();venbu$chunkArmed=false;}
   if(venbu$gpu!=null)venbu$gpu.end();
   if(venbu$timing){venbu$timing=false;long dt=System.nanoTime()-venbu$renderStart;if(dt>0&&dt<=2_000_000_000L){venbu$renderTotal+=dt;venbu$renderCount++;}}
  }
