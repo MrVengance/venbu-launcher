@@ -107,10 +107,11 @@ fn library_key(v:&Value)->String{
  if parts.len()<3{return name.to_owned()}
  format!("{}:{}:{}@{}",parts[0],parts[1],parts.get(3).unwrap_or(&""),extension)
 }
-fn merged_libraries(base:&Value,child:&Value)->Vec<Value>{
- let mut out:Vec<Value>=vec![];let mut positions:HashMap<String,usize>=HashMap::new();
+fn merged_libraries<'a>(base:&'a Value,child:&'a Value)->Vec<&'a Value>{
+ let count=base.as_array().map_or(0,Vec::len)+child.as_array().map_or(0,Vec::len);
+ let mut out=Vec::with_capacity(count);let mut positions:HashMap<String,usize>=HashMap::with_capacity(count);
  for lib in base.as_array().into_iter().flatten().chain(child.as_array().into_iter().flatten()){
-  let key=library_key(lib);if let Some(&i)=positions.get(&key){out[i]=lib.clone()}else{positions.insert(key,out.len());out.push(lib.clone())}
+  let key=library_key(lib);if let Some(&i)=positions.get(&key){out[i]=lib}else{positions.insert(key,out.len());out.push(lib)}
  }out
 }
 // Fast Launch: bounded parallel verification/download of independent libraries.
@@ -142,7 +143,7 @@ fn artifact_job(libs:&Path,artifact:&Value)->R<(PathBuf,LibrarySource)>{
 }
 fn library_plan(libs:&Path,base:&Value,child:&Value)->R<(Vec<LibraryJob>,Vec<PathBuf>,Vec<PathBuf>)>{
  let mut jobs=Vec::new();let mut positions=HashMap::new();let mut cp=Vec::new();let mut natives=Vec::new();let mut seen_cp=std::collections::HashSet::new();let mut seen_natives=std::collections::HashSet::new();
- for lib in &merged_libraries(base,child){
+ for lib in merged_libraries(base,child){
   if !allowed(lib){continue}
   if let Some(artifact)=lib["downloads"].get("artifact"){
    let(p,source)=artifact_job(libs,artifact)?;
@@ -552,7 +553,47 @@ pub(crate) fn safe_mod_filename(name:&str)->R<()>{
 // Stable candidates only; the resolver chooses compatible releases and dependencies.
 const FPS_PROJECTS:&[&str]=&["sodium","embeddium","lithium","ferrite-core","immediatelyfast","entityculling","modernfix","badoptimizations","moreculling","dynamic-fps","ebe","particle-core","scalablelux","noisium","threadtweak"];
 fn fps_fingerprint(dir:&Path,mc:&str,loader:&str)->R<String>{fps_fingerprint_rows(mc,loader,&crate::mod_library::scan(dir)?)}
+fn fps_parts(rows:&[crate::mod_library::ModFile],offset:usize,stride:usize)->Result<Vec<Vec<u8>>,String>{
+ let mut buffer=vec![0u8;128*1024];
+ let mut parts=Vec::with_capacity(rows.len()/stride+1);
+ for m in rows.iter().skip(offset).step_by(stride){
+  if m.ids.contains("venbu_core"){parts.push(Vec::new());continue}
+  let meta=plain_meta(&m.path).map_err(|e|e.to_string())?;
+  let mut part=Vec::with_capacity(m.name.len()+128);
+  part.extend_from_slice(m.name.as_bytes());part.push(0);part.extend_from_slice(&meta.len().to_le_bytes());
+  part.extend_from_slice(format!("{:?}",meta.modified().ok()).as_bytes());part.push(0);
+  if m.enabled||crate::mod_library::managed_fps(m){
+   let digest=file_hash_buffer(&m.path,&mut buffer).map_err(|e|e.to_string())?;
+   let after=plain_meta(&m.path).map_err(|e|e.to_string())?;
+   if !after.is_file()||after.len()!=meta.len()||after.modified().ok()!=meta.modified().ok(){
+    return Err(format!("Plik zmienił się podczas weryfikacji: {}",m.name))
+   }
+   part.extend_from_slice(digest.as_bytes());part.push(0);
+  }
+  parts.push(part);
+ }
+ Ok(parts)
+}
 fn fps_fingerprint_rows(mc:&str,loader:&str,rows:&[crate::mod_library::ModFile])->R<String>{
+ let parallel=rows.len()>=12&&crate::performance::logical_cpus()>=4&&crate::performance::memory().1>=6;
+ fingerprint_ordered(mc,loader,rows,parallel)
+}
+fn fingerprint_ordered(mc:&str,loader:&str,rows:&[crate::mod_library::ModFile],parallel:bool)->R<String>{
+ let mut h=sha2::Sha256::new();
+ h.update(format!("{}|{mc}|{loader}|{:?}",env!("CARGO_PKG_VERSION"),FPS_PROJECTS));
+ if parallel{
+  let (even,odd)=std::thread::scope(|scope|->R<_>{
+   let worker=scope.spawn(||fps_parts(rows,1,2));
+   let even=fps_parts(rows,0,2);
+   let odd=worker.join().map_err(|_|"FPS Pack worker stopped")??;
+   Ok((even?,odd))
+  })?;
+  for (i,part) in even.iter().enumerate(){h.update(part);if let Some(other)=odd.get(i){h.update(other);}}
+ }else{for part in fps_parts(rows,0,1)?{h.update(part);}}
+ Ok(format!("{:x}",h.finalize()))
+}
+#[cfg(test)]
+fn reference_fingerprint(mc:&str,loader:&str,rows:&[crate::mod_library::ModFile])->R<String>{
  let mut h=sha2::Sha256::new();
  h.update(format!("{}|{mc}|{loader}|{:?}",env!("CARGO_PKG_VERSION"),FPS_PROJECTS));
  for m in rows{
@@ -563,6 +604,17 @@ fn fps_fingerprint_rows(mc:&str,loader:&str,rows:&[crate::mod_library::ModFile])
   if m.enabled||crate::mod_library::managed_fps(&m){h.update(file_hash(&m.path)?.as_bytes());h.update([0]);}
  }
  Ok(format!("{:x}",h.finalize()))
+}
+
+#[test]fn parallel_fingerprint_preserves_original_order(){
+ let dir=tempfile::tempdir().unwrap();let mods=dir.path().join("mods");fs::create_dir(&mods).unwrap();
+ for i in 0..15{fs::write(mods.join(format!("{i}.jar")),vec![i as u8;1024+i]).unwrap();}
+ let rows=crate::mod_library::scan(dir.path()).unwrap();
+ assert_eq!(rows.len(),15);
+ for n in [0,1,2,14,15]{let rows=&rows[..n];
+  let reference=reference_fingerprint("1.21.4","fabric",rows).unwrap();
+  for parallel in [false,true]{assert_eq!(fingerprint_ordered("1.21.4","fabric",rows,parallel).unwrap(),reference);}
+ }
 }
 // Query candidate metadata concurrently, while preserving deterministic installation order.
 fn pack_catalog(c:&reqwest::blocking::Client,projects:&[&str],mc:&str,loader:&str)->R<HashMap<String,Result<Vec<Value>,String>>>{
@@ -577,8 +629,8 @@ fn pack_catalog(c:&reqwest::blocking::Client,projects:&[&str],mc:&str,loader:&st
  Ok(results)
 }
 fn fps_cache_matches(path:&Path,key:&str)->bool{
- if !plain_meta(path).is_ok_and(|m|m.is_file()&&m.len()<=256){return false}
- let Ok(meta)=fs::metadata(path)else{return false};
+ let Ok(meta)=plain_meta(path)else{return false};
+ if !meta.is_file()||meta.len()>256{return false}
  if !meta.modified().ok().and_then(|t|t.elapsed().ok()).is_some_and(|a|a<std::time::Duration::from_secs(86400)){return false}
  fs::read_to_string(path).is_ok_and(|v|v==key)
 }
@@ -788,7 +840,7 @@ std::thread::scope(|scope|->R<()>{
 if idx["virtual"]==true||idx["map_to_resources"]==true {for (name,obj) in idx["objects"].as_object().ok_or("Assets missing")? {let rel=Path::new(name);if rel.components().any(|c|!matches!(c,std::path::Component::Normal(_))){return Err("Invalid asset path".into())}let h=s(&obj["hash"])?;let from=assets.join("objects").join(&h[..2]).join(h);for folder in [if idx["virtual"]==true{Some(assets.join("virtual").join(id))}else{None},if idx["map_to_resources"]==true{Some(dir.join("resources"))}else{None}].into_iter().flatten(){let to=folder.join(rel);if !to.exists(){fs::create_dir_all(to.parent().ok_or("asset parent")?)?;fs::copy(&from,to)?;}}}}// Repair validates/downloads official files without launching or touching game options/mods.
  let Some(a)=a else{progress("Sprawdzanie plików zakończone");return Ok(None)};
  if a.expired(){return Err("Sesja Minecraft wygasła; zaloguj się ponownie".into())}
- progress("Przygotowanie instancji i ustawień");let java=runtime;if core_available {progress("Weryfikacja obowiązkowego Venbu Core");install_core(dir,mc)?;}else if use_fabric||use_quilt||forge||neo{retire_other_core(dir,None)?;}if apply_profile&&!recovery_mode&&["1.20.6","1.21","1.21.1","1.21.2","1.21.3","1.21.4"].contains(&mc){optimize(dir,profile)?;}let classpath=std::env::join_paths(cp)?.to_string_lossy().into_owned();let vars:HashMap<&str,String>=HashMap::from([("natives_directory",natives.display().to_string()),("launcher_name","Venbu Launcher".into()),("launcher_version",env!("CARGO_PKG_VERSION").into()),("classpath",classpath),("auth_player_name",a.name.clone()),("version_name",fabric["id"].as_str().unwrap_or(mc).into()),("game_directory",dir.display().to_string()),("assets_root",assets.display().to_string()),("assets_index_name",id.into()),("auth_uuid",a.uuid.clone()),("auth_access_token",a.token.clone()),("clientid",String::new()),("auth_xuid",String::new()),("user_type","msa".into()),("version_type",entry["type"].as_str().unwrap_or("release").into()),("auth_session",format!("token:{}:{}",a.token,a.uuid)),("user_properties","{}".into()),("game_assets",if idx["virtual"]==true{assets.join("virtual").join(id).display().to_string()}else{assets.display().to_string()}),("library_directory",libs.display().to_string()),("classpath_separator",";".into())]);let expand=|x:String|expand_argument(&x,&vars);let(total,available)=crate::performance::memory();if available<4{return Err("Za mało dostępnej pamięci RAM (minimum 4 GB przed startem)".into())}let limit=crate::performance::session_limit(total,available,ram,smart_ram,active_sessions);let plan=crate::performance::configured_plan(total,available,crate::performance::mod_count(dir),limit,smart_ram,zgc);let learning_key=core_context(dir,mc,&fabric,profile,plan.ram,major,core);
+ progress("Przygotowanie instancji i ustawień");let java=runtime;if core_available {progress("Weryfikacja obowiązkowego Venbu Core");install_core(dir,mc)?;}else if use_fabric||use_quilt||forge||neo{retire_other_core(dir,None)?;}if apply_profile&&!recovery_mode&&["1.20.6","1.21","1.21.1","1.21.2","1.21.3","1.21.4"].contains(&mc){optimize(dir,profile)?;}let classpath=std::env::join_paths(cp)?.to_string_lossy().into_owned();let vars:HashMap<&str,String>=HashMap::from([("natives_directory",natives.display().to_string()),("launcher_name","Venbu Launcher".into()),("launcher_version",env!("CARGO_PKG_VERSION").into()),("classpath",classpath),("auth_player_name",a.name.clone()),("version_name",fabric["id"].as_str().unwrap_or(mc).into()),("game_directory",dir.display().to_string()),("assets_root",assets.display().to_string()),("assets_index_name",id.into()),("auth_uuid",a.uuid.clone()),("auth_access_token",a.token.clone()),("clientid",String::new()),("auth_xuid",String::new()),("user_type","msa".into()),("version_type",entry["type"].as_str().unwrap_or("release").into()),("auth_session",format!("token:{}:{}",a.token,a.uuid)),("user_properties","{}".into()),("game_assets",if idx["virtual"]==true{assets.join("virtual").join(id).display().to_string()}else{assets.display().to_string()}),("library_directory",libs.display().to_string()),("classpath_separator",";".into())]);let expand=|x:String|expand_argument(&x,&vars);let(total,available)=crate::performance::memory();if available<4{return Err("Za mało dostępnej pamięci RAM (minimum 4 GB przed startem)".into())}let limit=crate::performance::session_limit(total,available,ram,smart_ram,active_sessions);let context_files=context_mods(dir);let plan=crate::performance::configured_plan(total,available,context_files.len(),limit,smart_ram,zgc);let learning_key=core_context(dir,context_files,mc,&fabric,profile,plan.ram,major,core);
  let use_zgc=!recovery_mode&&(zgc||crate::benchmark::gc_recommendation(&dir.join("venbu-game.log"),&learning_key,major,plan.ram,core.smart_gc&&!core.safe_mode&&core_available));
  let preferred=if core.learn_modules&&!core.safe_mode&&core_available{crate::performance::consensus_from_log(&dir.join("venbu-game.log"),&learning_key)&core.modules}else{0};
  let bg=if core_available&&!core.safe_mode&&matches!(background_fps,15|30|60){background_fps}else{0};
@@ -834,12 +886,12 @@ fn quiet_game_command(cmd:&mut Command){
 enum GameStartup{Ready,Exited(std::process::ExitStatus),Pending}
 fn wait_for_game_window(child:&mut std::process::Child,log_path:&Path,progress:&mut impl FnMut(&str))->R<GameStartup>{
  use std::time::{Duration,Instant};
- let start=Instant::now();let mut last_report=0;let mut consecutive=0;let mut last_log_check=Instant::now();
+ let start=Instant::now();let mut last_report=0;let mut consecutive=0;let mut last_log_check=Instant::now();let mut startup_buffer=Vec::new();
  loop{
   if let Some(exit)=child.try_wait()?{return Ok(GameStartup::Exited(exit))}
   consecutive=if crate::guardian::game_window_ready(child.id()){consecutive+1}else{0};
   if consecutive>=3{return Ok(GameStartup::Ready)}
-  if last_log_check.elapsed()>=Duration::from_secs(1){last_log_check=Instant::now();if startup_fatal_log(log_path){
+  if last_log_check.elapsed()>=Duration::from_secs(1){last_log_check=Instant::now();if startup_fatal_log(log_path,&mut startup_buffer){
    progress("Krytyczna awaria wątku gry przed otwarciem okna; zachowywanie logu");
    // Only the freshly spawned child, before a responsive game window exists.
    if let Some(exit)=child.try_wait()?{return Ok(GameStartup::Exited(exit))}
@@ -862,22 +914,25 @@ fn fatal_startup_text(log:&str)->bool{
  }
  false
 }
-fn startup_fatal_log(path:&Path)->bool{
+fn startup_fatal_log(path:&Path,b:&mut Vec<u8>)->bool{
  use std::io::{Read,Seek,SeekFrom};
  let Ok(mut f)=fs::File::open(path)else{return false};let Ok(meta)=f.metadata()else{return false};
  if f.seek(SeekFrom::Start(meta.len().saturating_sub(256*1024))).is_err(){return false}
- let mut b=Vec::new();if f.take(256*1024).read_to_end(&mut b).is_err(){return false}
- fatal_startup_text(&String::from_utf8_lossy(&b))
+ b.clear();if f.take(256*1024).read_to_end(b).is_err(){return false}
+ fatal_startup_text(&String::from_utf8_lossy(b))
 }
 #[cfg(test)]mod startup_fatal_tests{use super::*;#[test]fn render_failure_distinct_from_warnings(){assert!(fatal_startup_text("  <log4j:Message><![CDATA[Uncaught exception in thread \"Render thread\"]]></log4j:Message>"));assert!(fatal_startup_text("Exception in thread \"main\" java.lang.RuntimeException"));assert!(!fatal_startup_text("WARN @Redirect conflict; ClassNotFoundException"));assert!(!fatal_startup_text("Uncaught exception in thread \"Worker-1\""));}}
-fn core_context(dir:&Path,mc:&str,loader:&Value,profile:usize,ram:u32,major:u64,core:crate::performance::CoreSettings)->String{
+fn context_mods(dir:&Path)->Vec<String>{
+ let mut mods=Vec::new();
+ if let Ok(entries)=fs::read_dir(dir.join("mods")){for e in entries.flatten(){if crate::mod_library::active_name(&e.file_name().to_string_lossy()){if let Ok(m)=plain_meta(&e.path()){if m.is_file(){mods.push(format!("{}:{}:{:?}",e.file_name().to_string_lossy(),m.len(),m.modified().ok()));}}}}}
+ mods.sort_unstable();mods
+}
+fn core_context(dir:&Path,mods:Vec<String>,mc:&str,loader:&Value,profile:usize,ram:u32,major:u64,core:crate::performance::CoreSettings)->String{
  let mut h=Sha1::new();
  let cpu=std::env::var("PROCESSOR_IDENTIFIER").unwrap_or_default();
  let total=crate::performance::memory().0;
  h.update(format!("{}|{mc}|{}|{profile}|{ram}|{major}|{cpu}|{total}|{}|{:?}|{}",env!("CARGO_PKG_VERSION"),loader["id"],crate::performance::logical_cpus(),core.flags(profile),core.target_fps));
- let mut mods=Vec::new();
- if let Ok(entries)=fs::read_dir(dir.join("mods")){for e in entries.flatten(){if crate::mod_library::active_name(&e.file_name().to_string_lossy()){if let Ok(m)=plain_meta(&e.path()){if m.is_file(){mods.push(format!("{}:{}:{:?}",e.file_name().to_string_lossy(),m.len(),m.modified().ok()));}}}}}
- mods.sort_unstable();for m in mods{h.update(m.as_bytes());h.update([0]);}for name in ["options.txt","optionsof.txt","config/sodium-options.json","optionsshaders.txt"]{let path=dir.join(name);if plain_meta(&path).is_ok_and(|m|m.is_file()&&m.len()<=2*1024*1024){if let Ok(hash)=file_hash(&path){h.update(name.as_bytes());h.update(hash.as_bytes());}}}format!("{:x}",h.finalize())
+for m in mods{h.update(m.as_bytes());h.update([0]);}for name in ["options.txt","optionsof.txt","config/sodium-options.json","optionsshaders.txt"]{let path=dir.join(name);if plain_meta(&path).is_ok_and(|m|m.is_file()&&m.len()<=2*1024*1024){if let Ok(hash)=file_hash(&path){h.update(name.as_bytes());h.update(hash.as_bytes());}}}format!("{:x}",h.finalize())
 }
 
 fn universal_agent(root:&Path)->R<PathBuf>{
