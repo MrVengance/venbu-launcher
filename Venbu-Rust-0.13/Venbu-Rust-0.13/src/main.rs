@@ -165,8 +165,10 @@ impl App {
    let mut updated_receipts=Vec::new();
    if parallel{
     let _=tx.send(Event::Status("Przygotowywanie osobnej sesji Minecraft…".into()));
-    match instances::clone_session(&cfg.instance,&base().join("sessions"),cfg.copy_disabled,cfg.light_session){
-     Ok(dir)=>{timings.push(("GRAJ+ · kopia sesji",phase_start.elapsed()));phase_start=std::time::Instant::now();cfg.instance=dir;cfg.auto_update_mods=false;cfg.apply_profile_on_launch=false;},
+    match instances::clone_session_timed(&cfg.instance,&base().join("sessions"),cfg.copy_disabled,cfg.light_session,|label|{
+     let now=std::time::Instant::now();timings.push((label,now.duration_since(phase_start)));phase_start=now;
+    }){
+     Ok(dir)=>{timings.push(("GRAJ+ · finalizacja sesji",phase_start.elapsed()));phase_start=std::time::Instant::now();cfg.instance=dir;cfg.auto_update_mods=false;cfg.apply_profile_on_launch=false;},
      Err(e)=>{let _=tx.send(Event::GameStarted(Err(format!("Nie udało się przygotować dodatkowej sesji: {e}")),cfg.instance.clone()));return;}
     }
    }
