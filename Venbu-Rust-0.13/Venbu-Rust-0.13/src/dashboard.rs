@@ -45,6 +45,22 @@ impl App{
   let mapped=super::performance::core_supported(&self.cfg.mc,self.cfg.fabric);
   if self.dashboard.page==0{
    ui_shell::hero(ui,self,loader,mapped);
+   let pl=self.cfg.language==super::i18n::Language::Pl;
+   let active=self.sessions.active();
+   let (total,available)=super::performance::memory();
+   let limit=super::performance::session_limit(total,available,self.cfg.ram,self.cfg.smart_ram,active);
+   let cap=super::performance::plan(total,available,0,Some(limit),false).ram;
+   let bg=if mapped&&!self.cfg.core.safe_mode&&matches!(self.cfg.background_fps,15|30|60){format!("{} FPS",self.cfg.background_fps)}else{String::from("—")};
+   let cells=[(tr("Aktywne sesje"),format!("{active}")),(if pl{"Limit JVM"}else{"Heap limit"},format!("≤ {cap} GiB")),(if pl{"W tle"}else{"Background"},bg)];
+   let accent=super::theme::accent(ctx);
+   egui::Frame::new().fill(super::theme::blend(ui.visuals().window_fill,accent,0.045)).inner_margin(9).corner_radius(10).show(ui,|ui|{
+    ui.columns(3,|cols|{
+     for (column,(label,value)) in cols.iter_mut().zip(cells){
+      column.add(egui::Label::new(RichText::new(label).size(12.).color(MUTED)).truncate()).on_hover_text(label);
+      column.add(egui::Label::new(RichText::new(&value).size(17.).strong()).truncate()).on_hover_text(value);
+     }
+    });
+   });
   }else{
    // Keep the full artwork on the overview; reserve vertical space for working pages.
    ui.horizontal(|ui|{
