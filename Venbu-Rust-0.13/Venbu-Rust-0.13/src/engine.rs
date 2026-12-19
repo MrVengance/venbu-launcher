@@ -795,42 +795,36 @@ pub fn launch_with_server(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,p
  let since=known.as_ref().map(|x|x.1).unwrap_or_else(std::time::Instant::now);
  let mut stamps=known.map(|v|v.2).unwrap_or_else(||HashMap::with_capacity(jobs.len().min(100_000)));
  let object_root=assets.join("objects");
- let mut required=0u64;
- let jobs=jobs.iter().filter(|(h,size)|{
-  let mut path=object_root.clone();path.push(&h[..2]);path.push(h);
-  let stamp=asset_stamp(&path);
-  if let Some(st)=stamp.filter(|st|size.is_none_or(|n|n==st.0)){
-   if stamps.get(h)==Some(&st){return false}
-   stamps.insert(h.clone(),st);return true
-  }
-  stamps.remove(h);required=required.saturating_add(size.unwrap_or(0));true
- }).cloned().collect::<Vec<_>>();
-
+ let lanes=asset_scan_lanes(jobs.len(),active_sessions);
+ let observed=observe_assets(&object_root,jobs,lanes)?;
+ let (required,pending)=pending_assets(jobs,observed,&mut stamps);
  crate::guardian::require_download_space(&assets,required)?;
- if !jobs.is_empty(){
+ if !pending.is_empty(){
  let completed=std::sync::atomic::AtomicUsize::new(0);let next=std::sync::atomic::AtomicUsize::new(0);let stop=std::sync::atomic::AtomicBool::new(false);
 std::thread::scope(|scope|->R<()>{
- let workers=crate::performance::session_workers(crate::performance::logical_cpus(),jobs.len(),crate::performance::memory().1,active_sessions);
+ let workers=crate::performance::session_workers(crate::performance::logical_cpus(),pending.len(),crate::performance::memory().1,active_sessions);
  let mut handles=vec![];
  let (notify,finished)=std::sync::mpsc::channel::<()>();
  for _ in 0..workers{
   let signal=notify.clone();
-  let c=&c;let assets=&assets;let jobs=&jobs;let next=&next;let stop=&stop;let completed=&completed;
-  handles.push(scope.spawn(move||->Result<(),String>{let _signal=signal;let mut buffer=vec![0u8;65536];loop{
+  let c=&c;let object_root=&object_root;let pending=&pending;let next=&next;let stop=&stop;let completed=&completed;
+  handles.push(scope.spawn(move||->Result<(),String>{let _signal=signal;let mut buffer=vec![0u8;65536];let mut path=PathBuf::new();loop{
    if stop.load(std::sync::atomic::Ordering::Relaxed){break}
    let i=next.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
-   let Some((h,size))=jobs.get(i)else{break};
-   if let Err(e)=download_buffered(c,||format!("https://resources.download.minecraft.net/{}/{}",&h[..2],h),&assets.join("objects").join(&h[..2]).join(h),h,*size,&mut buffer){stop.store(true,std::sync::atomic::Ordering::Relaxed);return Err(e.to_string())}
+   let Some(&index)=pending.get(i)else{break};
+   let (h,size)=&jobs[index];
+   set_asset_path(&mut path,object_root,h);
+   if let Err(e)=download_buffered(c,||format!("https://resources.download.minecraft.net/{}/{}",&h[..2],h),&path,h,*size,&mut buffer){stop.store(true,std::sync::atomic::Ordering::Relaxed);return Err(e.to_string())}
    completed.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
   }Ok(())}));
  }
  drop(notify);
  let mut last=usize::MAX;
  while handles.iter().any(|h|!h.is_finished()){
-  let done=completed.load(std::sync::atomic::Ordering::Relaxed);if done!=last{progress(&format!("VENBU_ASSETS {done}/{}",jobs.len()));last=done;}
+  let done=completed.load(std::sync::atomic::Ordering::Relaxed);if done!=last{progress(&format!("VENBU_ASSETS {done}/{}",pending.len()));last=done;}
   if let Err(std::sync::mpsc::RecvTimeoutError::Disconnected)=finished.recv_timeout(std::time::Duration::from_millis(100)){break}
  }
- let mut error=None;for h in handles{match h.join(){Ok(Ok(()))=>{},Ok(Err(e))=>{error.get_or_insert(e);},Err(_)=>{stop.store(true,std::sync::atomic::Ordering::Relaxed);error.get_or_insert("Asset worker panic".into());}}}if let Some(e)=error{return Err(e.into())}progress(&format!("VENBU_ASSETS {}/{}",completed.load(std::sync::atomic::Ordering::Relaxed),jobs.len()));Ok(())
+ let mut error=None;for h in handles{match h.join(){Ok(Ok(()))=>{},Ok(Err(e))=>{error.get_or_insert(e);},Err(_)=>{stop.store(true,std::sync::atomic::Ordering::Relaxed);error.get_or_insert("Asset worker panic".into());}}}if let Some(e)=error{return Err(e.into())}progress(&format!("VENBU_ASSETS {}/{}",completed.load(std::sync::atomic::Ordering::Relaxed),pending.len()));Ok(())
 })?;
  }
  if stamps.len()<=100_000 && !stamps.is_empty(){
@@ -1470,6 +1464,61 @@ fn cached_fabric_profile(c:&reqwest::blocking::Client,mc:&str)->R<Value>{
 
 // Only immutable, content-addressed game assets. Never skip checks for executable files.
 type AssetStamp=(u64,std::time::SystemTime);
+fn set_asset_path(path:&mut PathBuf,root:&Path,hash:&str){
+ // asset_jobs validates every key before the plan is shared.
+ path.clear();
+ path.push(root);
+ path.push(&hash[..2]);
+ path.push(hash);
+}
+fn asset_scan_lanes(count:usize,active:usize)->usize{
+ if count<512{return 1}
+ let free=crate::performance::memory().1;
+ if free<6{return 1}
+ crate::performance::session_workers(crate::performance::logical_cpus(),count,free,active)
+  .clamp(1,if active>0{2}else{4}).min(count/256)
+}
+fn observe_assets(root:&Path,jobs:&[(String,Option<u64>)],lanes:usize)->R<Vec<Option<AssetStamp>>>{
+ let mut observed=vec![None;jobs.len()];
+ if jobs.is_empty(){return Ok(observed)}
+ // Sorted hashes keep adjacent directory reads together. Workers own
+ // disjoint ranges and each reuses its path allocation.
+ let width=jobs.len().div_ceil(lanes.clamp(1,4));
+ std::thread::scope(|scope|->R<()>{
+  let mut handles=Vec::new();
+  let (first,rest)=observed.split_at_mut(width);
+  let read=move |chunk:&[(String,Option<u64>)],slots:&mut [Option<AssetStamp>]|{
+   let mut path=PathBuf::new();
+   for ((hash,_),slot) in chunk.iter().zip(slots){
+    set_asset_path(&mut path,root,hash);
+    *slot=asset_stamp(&path);
+   }
+  };
+  for (chunk,slots) in jobs[width..].chunks(width).zip(rest.chunks_mut(width)){
+   handles.push(scope.spawn(move||read(chunk,slots)));
+  }
+  read(&jobs[..width],first);
+  for h in handles{h.join().map_err(|_|"Asset scan interrupted")?;}
+  Ok(())
+ })?;
+ Ok(observed)
+}
+fn pending_assets(jobs:&[(String,Option<u64>)],observed:Vec<Option<AssetStamp>>,stamps:&mut HashMap<String,AssetStamp>)->(u64,Vec<usize>){
+ assert_eq!(jobs.len(),observed.len());
+ let mut required=0u64;
+ let mut pending=Vec::new();
+ for (i,((hash,size),stamp)) in jobs.iter().zip(observed).enumerate(){
+  if let Some(st)=stamp.filter(|st|size.is_none_or(|n|n==st.0)){
+   if stamps.get(hash)==Some(&st){continue}
+   stamps.insert(hash.clone(),st);
+  }else{
+   stamps.remove(hash);
+   required=required.saturating_add(size.unwrap_or(0));
+  }
+  pending.push(i);
+ }
+ (required,pending)
+}
 fn asset_stamp(path:&Path)->Option<AssetStamp>{
  let m=plain_meta(path).ok()?;
  if !m.is_file(){return None}
@@ -1530,4 +1579,29 @@ fn changed_asset_index_never_borrows_a_stale_plan(){
  index["virtual"]=true.into();
  assert!(parse(&index).index["objects"]["a"].is_object());
  assert!(parsed_assets(b"bad".to_vec(),true).is_err());
+}
+
+#[test]
+fn parallel_asset_scan_preserves_order_and_invalidates_changed_objects(){
+ let tmp=tempfile::tempdir().unwrap();
+ let root=tmp.path();
+ let jobs=(0..17).map(|i|(format!("{i:02x}{i:038x}"),Some(3u64))).collect::<Vec<_>>();
+ for (hash,_) in &jobs{
+  let dir=root.join(&hash[..2]);fs::create_dir(&dir).unwrap();
+  fs::write(dir.join(hash),b"abc").unwrap();
+ }
+ let mut known=HashMap::new();
+ let serial=observe_assets(root,&jobs,1).unwrap();
+ for n in [0,1,2,7,17]{
+  for lanes in [1,2,3,4]{assert_eq!(observe_assets(root,&jobs[..n],lanes).unwrap(),serial[..n]);}
+ }
+ assert_eq!(pending_assets(&jobs,serial.clone(),&mut known),(0,(0..17).collect::<Vec<usize>>()));
+ assert_eq!(pending_assets(&jobs,serial,&mut known),(0,vec![]));
+ let path=|i:usize|root.join(&jobs[i].0[..2]).join(&jobs[i].0);
+ fs::remove_file(path(1)).unwrap();
+ fs::write(path(7),b"longer").unwrap();
+ fs::remove_file(path(16)).unwrap();
+ let fresh=observe_assets(root,&jobs,4).unwrap();
+ assert_eq!(pending_assets(&jobs,fresh,&mut known),(9,vec![1,7,16]));
+ assert_eq!(known.len(),14);
 }
