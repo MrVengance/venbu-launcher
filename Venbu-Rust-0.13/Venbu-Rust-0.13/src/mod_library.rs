@@ -109,35 +109,48 @@ pub fn is_root_mod(dir:&Path,m:&ModFile)->bool{m.path.parent()==Some(dir.join("m
 // Show unreadable active runtime files even if no Minecraft version can be inferred.
 fn blocking_metadata(m:&ModFile)->bool{m.enabled&&m.error.is_some()&&!m.ids.contains("venbu_core")}
 pub fn unverified_active(rows:&[ModFile])->Vec<String>{rows.iter().filter(|m|blocking_metadata(m)).take(20).map(|m|format!("{}\n  {}",m.name,m.error.as_deref().unwrap_or("Unknown metadata error"))).collect()}
-fn walk(root:&Path,recursive:bool,active_only:bool,depth:usize,budget:&mut usize,rows:&mut Vec<ModFile>,previous:&HashMap<&Path,&ModFile>)->R<()>{
+fn walk<'a>(root:&Path,recursive:bool,active_only:bool,depth:usize,budget:&mut usize,rows:&mut Vec<ModFile>,previous:&HashMap<&Path,&'a ModFile>,hits:&mut Vec<&'a ModFile>)->R<()>{
  if depth>64{return Err("Przekroczono limit 64 poziomów folderów modów".into())}
  if !plain(root)?.is_dir(){return Err("Nieprawidłowy folder mods".into())}
  let mut skipped=0usize;
  for e in fs::read_dir(root)?{let e=e?;if *budget==0{return Err("Przekroczono limit 500 000 wpisów w folderze mods".into())}*budget-=1;
-  let path=e.path();let name=e.file_name().to_string_lossy().into_owned();
+  let path=e.path();
   let meta=match plain(&path){Ok(m)=>m,Err(_)=>continue};
-  if meta.is_dir(){if recursive{walk(&path,true,active_only,depth+1,budget,rows,previous)?;}continue}
-  if !meta.is_file()||(!active_name(&name)&&disabled_base(&name).is_none()){continue}
-  if rows.len()+skipped>=10000{return Err("Przekroczono limit 10 000 plików modów".into())}
-  if active_only&&!active_name(&name){skipped+=1;continue}
+  if meta.is_dir(){if recursive{walk(&path,true,active_only,depth+1,budget,rows,previous,hits)?;}continue}
+  let filename=e.file_name();
+  let name=filename.to_string_lossy();
+  let enabled=active_name(&name);
+  if !meta.is_file()||(!enabled&&disabled_base(&name).is_none()){continue}
+  if rows.len()+hits.len()+skipped>=10000{return Err("Przekroczono limit 10 000 plików modów".into())}
+  if active_only&&!enabled{skipped+=1;continue}
   if let Some(old)=previous.get(path.as_path()){
-   if old.stamp.is_some()&&old.stamp==file_stamp(&meta)&&old.error.is_none(){rows.push((**old).clone());continue}
+   if old.stamp.is_some()&&old.stamp==file_stamp(&meta)&&old.error.is_none(){hits.push(*old);continue}
   }
-  match describe(&path){Ok(m)=>rows.push(m),Err(e)=>rows.push(ModFile{path,name:name.clone(),enabled:active_name(&name),ids:BTreeSet::new(),loaders:BTreeSet::new(),mc_rules:Vec::new(),required:BTreeSet::new(),error:Some(e.to_string()),by_loader:BTreeMap::new(),loader_errors:BTreeMap::new(),stamp:None})}
+  match describe(&path){Ok(m)=>rows.push(m),Err(e)=>rows.push(ModFile{path,name:name.into_owned(),enabled,ids:BTreeSet::new(),loaders:BTreeSet::new(),mc_rules:Vec::new(),required:BTreeSet::new(),error:Some(e.to_string()),by_loader:BTreeMap::new(),loader_errors:BTreeMap::new(),stamp:None})}
  }Ok(())
 }
 fn scan_impl(dir:&Path,recursive:bool,include_archives:bool,previous:&[ModFile])->R<Vec<ModFile>>{
+ Ok(scan_refresh(dir,recursive,include_archives,previous,false)?.unwrap_or_default())
+}
+// None means every previous path was found with an unchanged stamp.
+// Retain references until traversal finishes so an unchanged refresh needs
+// no ModFile clones, sorting, group rebuild or new UI snapshot.
+fn scan_refresh(dir:&Path,recursive:bool,include_archives:bool,previous:&[ModFile],reuse:bool)->R<Option<Vec<ModFile>>>{
  let root=dir.join("mods");
+ let mut hits=Vec::with_capacity(previous.len());
+ let old_count=previous.len();
  let previous:HashMap<&Path,&ModFile>=previous.iter().map(|m|(m.path.as_path(),m)).collect();
  let mut rows=Vec::new();let mut budget=500000;
- match fs::symlink_metadata(&root){Ok(_)=>walk(&root,recursive,false,0,&mut budget,&mut rows,&previous)?,Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},Err(e)=>return Err(e.into())}
+ match fs::symlink_metadata(&root){Ok(_)=>walk(&root,recursive,false,0,&mut budget,&mut rows,&previous,&mut hits)?,Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},Err(e)=>return Err(e.into())}
  if recursive&&include_archives&&dir.is_dir(){
   // Retain visibility of archived version sets after activation; these are not runtime mods.
   for e in fs::read_dir(dir)?{let e=e?;let name=e.file_name().to_string_lossy().into_owned();let p=e.path();
-   if (name.starts_with("venbu-mod-sets-")||name=="venbu-imported-mod-sets")&&plain(&p).is_ok_and(|m|m.is_dir()){walk(&p,true,false,0,&mut budget,&mut rows,&previous)?;}
+   if (name.starts_with("venbu-mod-sets-")||name=="venbu-imported-mod-sets")&&plain(&p).is_ok_and(|m|m.is_dir()){walk(&p,true,false,0,&mut budget,&mut rows,&previous,&mut hits)?;}
   }
  }
- rows.sort_by_cached_key(|m|(m.path.to_string_lossy().to_ascii_lowercase(),m.path.clone()));Ok(rows)
+ if reuse&&rows.is_empty()&&hits.len()==old_count&&previous.len()==old_count{return Ok(None)}
+ rows.extend(hits.into_iter().cloned());
+ rows.sort_by_cached_key(|m|(m.path.to_string_lossy().to_ascii_lowercase(),m.path.clone()));Ok(Some(rows))
 }
 pub fn scan_active_root(dir:&Path)->R<Vec<ModFile>>{
  let root=dir.join("mods");
@@ -146,7 +159,7 @@ pub fn scan_active_root(dir:&Path)->R<Vec<ModFile>>{
   Err(e)=>return Err(e.into()),Ok(_)=>{}
  }
  let mut rows=Vec::new();let mut budget=500000;
- walk(&root,false,true,0,&mut budget,&mut rows,&HashMap::new())?;
+ walk(&root,false,true,0,&mut budget,&mut rows,&HashMap::new(),&mut Vec::new())?;
  rows.sort_by_cached_key(|m|(m.path.to_string_lossy().to_ascii_lowercase(),m.path.clone()));
  Ok(rows)
 }
@@ -159,6 +172,9 @@ pub fn scan_all(dir:&Path)->R<Vec<ModFile>>{scan_impl(dir,true,true,&[])}
 // Explicit refresh and operations that modify files always perform fresh reads.
 pub fn scan_all_cached(dir:&Path,previous:&[ModFile])->R<Vec<ModFile>>{if previous.is_empty(){scan_all(dir)}else{scan_impl(dir,true,true,previous)}}
 // The interactive mod manager must not traverse backup/archived sets.
+pub fn refresh_live(dir:&Path,previous:Option<&[ModFile]>)->R<Option<Vec<ModFile>>>{
+ scan_refresh(dir,true,false,previous.unwrap_or_default(),previous.is_some())
+}
 pub fn scan_live_cached(dir:&Path,previous:&[ModFile])->R<Vec<ModFile>>{scan_impl(dir,true,false,previous)}
 // Cached presentation data: rebuilding is necessary only when the scan
 // snapshot or the user's filter changes, never on every GUI frame.
@@ -369,6 +385,29 @@ pub fn install_new(stage:&Path,dst:&Path,files:&[PathBuf])->R<usize>{
   let view=LibraryView::new(rows.clone(),&p,"beta",2);assert_eq!(view.visible.len(),1);assert!(rows[view.visible[0]].ids.contains("beta"));
   assert_eq!(LibraryView::new(rows.clone(),&p,"",3).visible.len(),1);
   assert!(!all.matches(&std::sync::Arc::new((*rows).clone()),&p,"",0));fs::remove_dir_all(p).unwrap();
+ }
+ #[test]fn live_refresh_reuses_only_unchanged_views(){
+  let p=root();
+  let first=refresh_live(&p,None).unwrap().unwrap();
+  assert!(first.is_empty());
+  assert!(refresh_live(&p,Some(&first)).unwrap().is_none());
+  let nested=p.join("mods/nested");fs::create_dir(&nested).unwrap();
+  let a=p.join("mods/a.jar");let b=nested.join("b.jar.disabled");
+  jar(&a,"alpha");jar(&b,"beta");
+  let next=refresh_live(&p,Some(&first)).unwrap().unwrap();
+  assert_eq!(next.len(),2);
+  assert!(refresh_live(&p,Some(&next)).unwrap().is_none());
+  fs::rename(&b,nested.join("b.jar")).unwrap();
+  let enabled=refresh_live(&p,Some(&next)).unwrap().unwrap();
+  assert!(enabled.iter().all(|m|m.enabled));
+  fs::remove_file(&a).unwrap();
+  let remaining=refresh_live(&p,Some(&enabled)).unwrap().unwrap();
+  assert_eq!(remaining.len(),1);
+  fs::write(nested.join("b.jar"),b"broken").unwrap();
+  let broken=refresh_live(&p,Some(&remaining)).unwrap().unwrap();
+  assert!(broken[0].error.is_some());
+  assert!(refresh_live(&p,Some(&broken)).unwrap().is_some());
+  fs::remove_dir_all(p).unwrap();
  }
  #[test]fn cached_refresh_tracks_changes_and_deletions(){
  let p=root();let a=p.join("mods/a.jar");let b=p.join("mods/b.jar");jar(&a,"first");jar(&b,"second");
