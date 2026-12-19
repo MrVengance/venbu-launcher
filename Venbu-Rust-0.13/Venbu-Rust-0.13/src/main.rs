@@ -190,7 +190,7 @@ impl App {
      "Przygotowanie modloadera"=>Some("Modloader"),
      "Sprawdzanie zgodności modów"=>Some("Zgodność modów"),
      "Automatyczna weryfikacja Venbu FPS Pack (Modrinth, sumy SHA-1)"=>Some("FPS Pack"),
-     "Fast Launch: równoległa weryfikacja bibliotek"=>Some("Biblioteki"),
+     "Fast Launch: równoległa weryfikacja bibliotek"=>Some("Biblioteki, JAR i indeks zasobów"),
      "Weryfikacja bibliotek natywnych"=>Some("Biblioteki natywne"),
      "Weryfikacja pliku gry"=>Some("JAR gry"),
      "Weryfikacja i pobieranie zasobów"=>Some("Zasoby"),
