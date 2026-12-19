@@ -87,8 +87,14 @@ fn snapshot_copy(src:&Path,dst:&Path,depth:u8,files:&mut usize,bytes:&mut u64)->
  else if m.is_file(){
   if *files>=SNAPSHOT_FILES||m.len()>SNAPSHOT_MAX.saturating_sub(*bytes){return Err(invalid("Przekroczono limit kopii (8 GiB / 100 000 plików)"))}
   let mut input=fs::File::open(src)?;let mut output=fs::OpenOptions::new().write(true).create_new(true).open(dst)?;
-  let limit=SNAPSHOT_MAX.saturating_sub(*bytes);let n=io::copy(&mut std::io::Read::take(&mut input,limit+1),&mut output)?;
-  if n!=m.len()||n>limit||safe(src)?.modified().ok()!=m.modified().ok(){return Err(invalid("Plik zmienił się podczas kopiowania"))}
+  let limit=SNAPSHOT_MAX.saturating_sub(*bytes);let mut bounded=std::io::Read::take(&mut input,limit+1);
+  let n=if m.len()>=256*1024{
+   let mut reader=io::BufReader::with_capacity(256*1024,bounded);
+   io::copy(&mut reader,&mut output)?
+  }else{io::copy(&mut bounded,&mut output)?};
+
+  let after=safe(src)?;
+  if n!=m.len()||n>limit||after.len()!=n||after.modified().ok()!=m.modified().ok(){return Err(invalid("Plik zmienił się podczas kopiowania"))}
   *files+=1;*bytes+=n;
  }else{return Err(invalid("Niedozwolony typ pliku"))}Ok(())
 }
