@@ -3,6 +3,9 @@ use super::{App,egui,tr,ui_shell};
 pub const CURRENT:&str=env!("CARGO_PKG_VERSION");
 struct Release{version:&'static str,title:(&'static str,&'static str),notes:&'static [(&'static str,&'static str)]}
 const RELEASES:&[Release]=&[
+ Release{version:"3.3.1",title:("Venbu 3.3.1 — kolejne uruchomienia gry","Venbu 3.3.1 — repeat launches"),notes:&[
+ ("Ponowne użycie planu zasobów przy identycznym indeksie gry. Tryb naprawy nadal analizuje indeks od początku.","Reuse asset plans for identical game indexes. Repair mode still parses the index from scratch."),
+ ("Menedżer sesji czyta dopisane dane z logu i czeka na zakończenie niepełnych wpisów.","Session Manager reads appended log data and waits for incomplete lines to finish.")]},
  Release{version:"3.3.0",title:("Venbu 3.3 — sesje i wydajność","Venbu 3.3 — sessions and performance"),notes:&[
  ("Narzędzia pokazują sesje, czas działania i ostatnie pomiary Core. Możesz przełączać okna i prosić grę o zamknięcie.","Tools shows running sessions, uptime and the latest Core samples. Switch windows or request game shutdown."),
  ("Wydajność: opcjonalny lekki GRAJ+, pobieranie profilu Fabric w tle i podział zasobów procesora podczas startu.","Performance: optional light PLAY+, background Fabric profile loading and session-aware startup workers."),
