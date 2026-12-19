@@ -751,7 +751,7 @@ pub fn launch_with_server(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,p
  if !jobs.is_empty(){
  let completed=std::sync::atomic::AtomicUsize::new(0);let next=std::sync::atomic::AtomicUsize::new(0);let stop=std::sync::atomic::AtomicBool::new(false);
 std::thread::scope(|scope|->R<()>{
- let workers=crate::performance::launch_workers(crate::performance::logical_cpus(),jobs.len(),crate::performance::memory().1);
+ let workers=crate::performance::session_workers(crate::performance::logical_cpus(),jobs.len(),crate::performance::memory().1,active_sessions);
  let mut handles=vec![];
  for _ in 0..workers{
   let c=&c;let assets=&assets;let jobs=&jobs;let next=&next;let stop=&stop;let completed=&completed;
@@ -1418,4 +1418,14 @@ fn asset_stamp_detects_removal_and_resize(){
  assert_ne!(Some(before),asset_stamp(&p));
  std::fs::remove_file(p.clone()).unwrap();
  assert_eq!(None,asset_stamp(&p));
+}
+
+pub fn warm_fabric(mc:String){
+ static BUSY:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
+ use std::sync::atomic::Ordering;
+ if safe_component(&mc).is_err()||BUSY.swap(true,Ordering::AcqRel){return}
+ std::thread::spawn(move||{
+  if let Ok(c)=client(){let _=cached_fabric_profile(&c,&mc);}
+  BUSY.store(false,Ordering::Release);
+ });
 }
