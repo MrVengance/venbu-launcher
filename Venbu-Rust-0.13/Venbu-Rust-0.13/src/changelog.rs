@@ -3,6 +3,9 @@ use super::{App,egui,tr,ui_shell};
 pub const CURRENT:&str=env!("CARGO_PKG_VERSION");
 struct Release{version:&'static str,title:(&'static str,&'static str),notes:&'static [(&'static str,&'static str)]}
 const RELEASES:&[Release]=&[
+ Release{version:"3.2.1",title:("Venbu 3.2.1 — GUI 4.0","Venbu 3.2.1 — GUI 4.0"),notes:&[
+ ("Nawigacja u góry i stały dolny pasek GRAJ / GRAJ+ z liczbą sesji.","Top navigation and a persistent PLAY / PLAY+ bar with the active session count."),
+ ("Kafelki profili wydajności, przełączniki i podgląd limitu RAM z objaśnieniami.","Performance profile tiles, switches and a RAM limit preview with contextual help.")]},
  Release{version:"3.2.0",title:("Venbu 3.2 — wydajność i sesje","Venbu 3.2 — performance and sessions"),notes:&[
  ("Równoległa weryfikacja gry i bibliotek. GRAJ+ domyślnie pomija wyłączone mody. Możesz włączyć ich kopiowanie w ustawieniach.","Game and library checks run in parallel. PLAY+ skips disabled mods by default. You can include them in settings."),
  ("Smart RAM uwzględnia aktywne sesje. Ekran główny pokazuje limit sterty i czas przygotowania gry.","Smart RAM accounts for active sessions. The dashboard shows the heap limit and launch preparation time."),
