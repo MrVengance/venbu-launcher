@@ -144,12 +144,44 @@ fn preparation_ms(path:&Path)->Option<u64>{
 }
 #[cfg(test)]mod startup_tests{use super::*;#[test]fn only_normal_header_is_accepted(){let d=tempfile::tempdir().unwrap();let p=d.path().join("log");let h="VENBU_CONTEXT 0123456789012345678901234567890123456789\nVENBU_GC G1\nVENBU_STARTUP_SAFE_MODE false\nVENBU_PREPARATION_MS 1234\n";fs::write(&p,h).unwrap();assert_eq!(preparation_ms(&p),Some(1234));fs::write(&p,h.replace("false","true")).unwrap();assert_eq!(preparation_ms(&p),None);fs::write(&p,h.replace("1234","999999999")).unwrap();assert_eq!(preparation_ms(&p),None);}}
 
-pub fn latest_game_sample(path:&Path)->Option<(f64,f64)>{
- let meta=crate::mod_library::plain(path).ok()?;
- if !meta.is_file(){return None}
- let mut file=fs::File::open(path).ok()?;
- file.seek(SeekFrom::Start(meta.len().saturating_sub(65536))).ok()?;
- let mut bytes=Vec::new();file.take(65536).read_to_end(&mut bytes).ok()?;
- let data=String::from_utf8_lossy(&bytes);
- data.lines().rev().find_map(sample).map(|s|(s.fps,s.heap))
+#[derive(Default)]
+pub struct SampleTail{
+ cursor:u64,observed:u64,bytes:Vec<u8>,last:Option<(u64,f64,f64)>
+}
+impl SampleTail{
+ pub fn update(&mut self,path:&Path)->Option<(f64,f64)>{
+  let meta=crate::mod_library::plain(path).ok()?;
+  if !meta.is_file(){return None}
+  let end=meta.len();
+  if end<self.observed{self.cursor=0;self.last=None;}
+  let start=self.cursor.max(end.saturating_sub(65536));
+  let mut file=fs::File::open(path).ok()?;
+  file.seek(SeekFrom::Start(start)).ok()?;
+  self.bytes.clear();
+  file.take(end-start).read_to_end(&mut self.bytes).ok()?;
+  self.observed=end;
+  // Leave incomplete lines for the next poll, including a split UTF-8 character.
+  let complete=self.bytes.iter().rposition(|b|*b==b'\n').map_or(0,|i|i+1);
+  self.cursor=start+complete as u64;
+  let mut pos=self.cursor;
+  for line in self.bytes[..complete].split_inclusive(|b|*b==b'\n').rev(){
+   if let Some(s)=std::str::from_utf8(line).ok().and_then(sample){
+    self.last=Some((pos,s.fps,s.heap));break
+   }
+   pos=pos.saturating_sub(line.len() as u64);
+  }
+  self.last.filter(|(at,_,_)|end.saturating_sub(*at)<=65536).map(|(_,fps,heap)|(fps,heap))
+ }
+}
+#[test]
+fn incremental_metrics_handle_partial_lines_and_truncation(){
+ let d=tempfile::tempdir().unwrap();let path=d.path().join("game.log");
+ let mut tail=SampleTail::default();
+ let line="VENBU_METRICS fps=180 p95_ms=6 low1_fps=160 low01_fps=140 heap_mib=100 gc_ms=0 target=100 level=0";
+ fs::write(&path,line).unwrap();assert_eq!(tail.update(&path),None);
+ fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(b"\n").unwrap();
+ assert_eq!(tail.update(&path),Some((180.,100.)));
+ fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(b"tick\n").unwrap();
+ assert_eq!(tail.update(&path),Some((180.,100.)));assert_eq!(tail.bytes.len(),5);
+ fs::write(&path,b"new\n").unwrap();assert_eq!(tail.update(&path),None);
 }
