@@ -300,7 +300,7 @@ impl App {
             .map(|error| format!("Nie udało się zapisać ustawień. {error}"));
     }
 }
-impl eframe::App for App {fn update(&mut self,ctx:&egui::Context,_:&mut eframe::Frame){self.sessions.apply_visibility(ctx);let focused=ctx.input(|i|i.viewport().focused.unwrap_or(true));let poll=performance::poll_interval(focused);i18n::set(self.cfg.language);let size=ctx.screen_rect().size()*ctx.zoom_factor();let fitted=fitted_zoom(self.cfg.ui_zoom,size.x,size.y);if (ctx.zoom_factor()-fitted).abs()>0.01{ctx.set_zoom_factor(fitted);}if ctx.input(|i|i.viewport().close_requested()){if self.update_ack.is_some()||self.update_busy||self.sessions.preparing(){ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);}else if self.sessions.active()>0{ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);self.sessions.hide(ctx,self.cfg.reopen_after_game);}else if self.work.is_none(){self.save();}}if let Some((id,since))=&self.update_ack{if since.elapsed()>=std::time::Duration::from_secs(25){self.update_ack=None;ctx.send_viewport_cmd(egui::ViewportCommand::Close);return;}else if since.elapsed()>=std::time::Duration::from_secs(2){if updater::acknowledge(id).is_ok(){self.update_ack=None;if let Some(anchor)=self.install_anchor.take(){self.update_busy=true;self.status="Trwa trwałe zatwierdzanie aktualizacji…".into();let(tx,rx)=mpsc::channel();self.work=Some(rx);std::thread::spawn(move||{let result=anchor.and_then(|a|updater::commit_installed_update(a).map_err(|e|e.to_string()));let _=tx.send(Event::UpdateCommitted(result));});}}else{ctx.request_repaint_after(std::time::Duration::from_millis(500));}}else{ctx.request_repaint_after(std::time::Duration::from_millis(200));}}if self.update_ack.is_some(){egui::CentralPanel::default().show(ctx,|ui|{ui.heading("Venbu");ui.label(tr("Sprawdzanie gotowości nowej wersji…"));});return;}if let Some(rx)=&self.work { match rx.try_recv(){ Ok(Event::GameStarted(result,launch_dir))=>{self.launch_clock=None;
+impl eframe::App for App {fn update(&mut self,ctx:&egui::Context,_:&mut eframe::Frame){self.sessions.apply_visibility(ctx);let focused=ctx.input(|i|i.viewport().focused.unwrap_or(true));let poll=performance::poll_interval(focused);i18n::set(self.cfg.language);let size=ctx.screen_rect().size()*ctx.zoom_factor();let fitted=fitted_zoom(self.cfg.ui_zoom,size.x,size.y);if (ctx.zoom_factor()-fitted).abs()>0.01{ctx.set_zoom_factor(fitted);}if ctx.input(|i|i.viewport().close_requested()){if self.update_ack.is_some()||self.update_busy||self.sessions.preparing(){ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);}else if self.sessions.active()>0{ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);self.sessions.hide(ctx,self.cfg.reopen_after_game);}else if self.work.is_none(){self.save();}}if let Some((id,since))=&self.update_ack{if since.elapsed()>=std::time::Duration::from_secs(25){self.update_ack=None;ctx.send_viewport_cmd(egui::ViewportCommand::Close);return;}else if since.elapsed()>=std::time::Duration::from_secs(2){if updater::acknowledge(id).is_ok(){self.update_ack=None;if let Some(anchor)=self.install_anchor.take(){self.update_busy=true;self.status="Trwa trwałe zatwierdzanie aktualizacji…".into();let(tx,rx)=mpsc::channel();self.work=Some(rx);std::thread::spawn(move||{let result=anchor.and_then(|a|updater::commit_installed_update(a).map_err(|e|e.to_string()));let _=tx.send(Event::UpdateCommitted(result));});}}else{ctx.request_repaint_after(std::time::Duration::from_millis(500));}}else{ctx.request_repaint_after(std::time::Duration::from_millis(200));}}if self.update_ack.is_some(){egui::CentralPanel::default().show(ctx,|ui|{ui.heading("Venbu");ui.label(tr("Sprawdzanie gotowości nowej wersji…"));});return;}if let Some(rx)=&self.work { match next_worker_event(rx,ctx){ Ok(Event::GameStarted(result,launch_dir))=>{self.launch_clock=None;
  self.work=None;self.mod_view=None;self.mod_sets.clear();self.mod_cache=None;self.mod_scan=None;self.mod_error=None;
  match result{
  Err(e)=>{self.sessions.failed(ctx);self.status_page=0;self.status_open=true;if e.contains(mod_library::FOREIGN_LAUNCHER_MESSAGE){self.foreign_repair=Some(launch_dir.clone());}self.launch_diagnostic=Some(launch_dir);self.status=e;},
@@ -720,5 +720,39 @@ fn select_session_report(mut ended:Vec<sessions::Ended>)->Option<sessions::Ended
   assert_eq!(report.dir,PathBuf::from("new"));assert!(report.result.is_err());
   assert_eq!(select_session_report(vec![event("first",Ok(true)),event("last",Ok(true))]).unwrap().dir,PathBuf::from("last"));
   assert!(select_session_report(vec![]).is_none());
+ }
+}
+
+fn next_worker_event(rx:&mpsc::Receiver<Event>,ctx:&egui::Context)->Result<Event,mpsc::TryRecvError>{
+ let mut current=rx.try_recv()?;
+ // Only replace progress. Never read past a result, account prompt or error.
+ for _ in 1..64{
+  if !matches!(&current,Event::Status(_)){return Ok(current)}
+  match rx.try_recv(){
+   Ok(event)=>current=event,
+   Err(mpsc::TryRecvError::Empty)=>return Ok(current),
+   Err(e)=>return Err(e)
+  }
+ }
+ ctx.request_repaint();
+ Ok(current)
+}
+#[cfg(test)]
+mod worker_queue_tests{
+ use super::*;
+ #[test]fn results_keep_their_order(){
+  let ctx=egui::Context::default();let(tx,rx)=mpsc::channel();
+  for i in 0..15{tx.send(Event::Status(i.to_string())).unwrap();}
+  tx.send(Event::Done(Err("test".into()),false)).unwrap();
+  tx.send(Event::Status("next".into())).unwrap();
+  assert!(matches!(next_worker_event(&rx,&ctx),Ok(Event::Done(Err(e),false)) if e=="test"));
+  assert!(matches!(next_worker_event(&rx,&ctx),Ok(Event::Status(s)) if s=="next"));
+ }
+ #[test]fn bursts_are_bounded(){
+  let ctx=egui::Context::default();let(tx,rx)=mpsc::channel();
+  for i in 0..90{tx.send(Event::Status(i.to_string())).unwrap();}
+  assert!(matches!(next_worker_event(&rx,&ctx),Ok(Event::Status(s)) if s=="63"));
+  assert!(matches!(next_worker_event(&rx,&ctx),Ok(Event::Status(s)) if s=="89"));
+  drop(tx);assert!(matches!(next_worker_event(&rx,&ctx),Err(mpsc::TryRecvError::Disconnected)));
  }
 }
