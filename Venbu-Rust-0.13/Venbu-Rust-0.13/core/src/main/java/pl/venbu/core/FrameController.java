@@ -9,7 +9,7 @@ public final class FrameController {
  private int count,cursor,bad,good,level,lastTarget;
  private long last,window,frames,total,stutters,severeStutters,maxFrame,stutterThreshold;
  private boolean started;
- private long resetEpoch;
+ private long resetEpoch,slowFrames,slowThreshold;
  public long resetEpoch(){return resetEpoch;}
  public double fps,p95,low,low01;
  public boolean ready;
@@ -23,15 +23,16 @@ public final class FrameController {
 
  public int sample(long now,boolean active,int target){
   if(!active||target<=0){if(started||ready)reset();return 0;}
-  if(lastTarget!=target){reset();lastTarget=target;stutterThreshold=2_000_000_000L/Math.max(10,target);}
+  if(lastTarget!=target){reset();lastTarget=target;stutterThreshold=2_000_000_000L/Math.max(10,target);slowThreshold=1_750_000_000L/Math.max(10,target);}
   if(!started){start(now);return level;}
   long dt=now-last;
-  if(dt<0){reset();lastTarget=target;stutterThreshold=2_000_000_000L/Math.max(10,target);start(now);return 0;}
+  if(dt<0){reset();lastTarget=target;stutterThreshold=2_000_000_000L/Math.max(10,target);slowThreshold=1_750_000_000L/Math.max(10,target);start(now);return 0;}
   if(dt==0)return level;
   last=now;
   // Suspend/resume, debugger pauses and long focus stalls are not gameplay samples.
-  if(dt>2_000_000_000L){reset();lastTarget=target;stutterThreshold=2_000_000_000L/Math.max(10,target);start(now);return 0;}
+  if(dt>2_000_000_000L){reset();lastTarget=target;stutterThreshold=2_000_000_000L/Math.max(10,target);slowThreshold=1_750_000_000L/Math.max(10,target);start(now);return 0;}
   frames++;total+=dt;
+  if(dt>slowThreshold)slowFrames++;
   if(dt>stutterThreshold)stutters++;
   if(dt>stutterThreshold*2 && dt>=30_000_000L)severeStutters++;
   if(dt>maxFrame)maxFrame=dt;
@@ -57,13 +58,15 @@ public final class FrameController {
   windowStutters=stutters;maxFrameMs=maxFrame/1e6;
   ready=true;
   double budget=1000.0/Math.max(10,target);
-  boolean sustainedStutter=(stutters>=3&&stutters*100>=frames*2)||severeStutters>=3;
+  // Detect a recurring slow tail even when average FPS is high.
+  boolean tailPressure=slowFrames>=4 && slowFrames*100>=frames;
+  boolean sustainedStutter=tailPressure||(stutters>=3&&stutters*100>=frames*2)||severeStutters>=3;
   if((p95>budget*1.25&&fps<target*.95)||sustainedStutter){bad=Math.min(2,bad+1);good=0;}
   else if(!sustainedStutter&&fps>=target*.96&&p95<=budget*1.10){good=Math.min(5,good+1);bad=0;}
   else{bad=good=0;}
   if(bad>=2){level=Math.min(2,level+1);bad=0;}
   if(good>=5){level=Math.max(0,level-1);good=0;}
-  count=cursor=0;frames=total=stutters=severeStutters=maxFrame=0;window=now;
+  count=cursor=0;frames=total=slowFrames=stutters=severeStutters=maxFrame=0;window=now;
   return level;
  }
 
@@ -101,6 +104,6 @@ public final class FrameController {
   count=cursor=bad=good=level=lastTarget=0;
   ready=false;fps=p95=low=low01=0;
   completedWindows=windowFrames=windowNanos=windowStutters=0;retainedSamples=0;
-  stutters=severeStutters=maxFrame=stutterThreshold=0;maxFrameMs=0;
+  slowFrames=stutters=severeStutters=maxFrame=stutterThreshold=0;maxFrameMs=0;
  }
 }
