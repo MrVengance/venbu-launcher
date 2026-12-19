@@ -17,6 +17,12 @@ public class ChunkBudgetTest{
   ChunkUploadBudget.disarm();if(!ChunkUploadBudget.permits())throw new AssertionError("scope exit");
   ChunkUploadBudget.enter(360,30);Thread.sleep(5);for(int i=0;i<2;i++)ChunkUploadBudget.served();if(ChunkUploadBudget.permits())throw new AssertionError("disarm clears backlog");ChunkUploadBudget.exit();
   ChunkUploadBudget.reset();if(!ChunkUploadBudget.permits())throw new AssertionError("world reset");
+  long previous=Long.MAX_VALUE;
+  for(int i=0;i<80;i++){
+   long budget=pl.venbu.core.WorkBudget.nanos(100,9+i*.1,0,false);
+   if(budget>previous||budget<250000||budget>3000000)throw new AssertionError("budget bounds");
+   previous=budget;
+  }
   System.out.println("Chunk budget PASS");
  }
 }
