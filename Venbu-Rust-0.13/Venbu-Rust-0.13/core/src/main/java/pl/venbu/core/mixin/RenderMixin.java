@@ -13,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(MinecraftClient.class)
 public abstract class RenderMixin {
- @Unique private final int venbu$backgroundFps=Integer.getInteger("venbu.backgroundFps",0);
+ @Unique private final SessionCap venbu$cap=new SessionCap();
  @Unique private long venbu$lastBackground;
  @Unique private final boolean venbu$metrics=Boolean.getBoolean("venbu.metrics");
  @Unique private final boolean venbu$adaptive=Boolean.getBoolean("venbu.adaptive");
@@ -55,6 +55,7 @@ public abstract class RenderMixin {
  @Inject(method="render",at=@At("HEAD"))
  private void venbu$render(boolean tick,CallbackInfo ci){
   MinecraftClient mc=(MinecraftClient)(Object)this;
+  int venbu$backgroundFps=venbu$cap.limit();
   if(venbu$backgroundFps>=15 && venbu$backgroundFps<=60 && mc.world!=null && !mc.isWindowFocused()){
    long now=System.nanoTime();
    long period=1_000_000_000L/venbu$backgroundFps;
