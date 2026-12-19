@@ -3,6 +3,9 @@ use super::{App,egui,tr,ui_shell};
 pub const CURRENT:&str=env!("CARGO_PKG_VERSION");
 struct Release{version:&'static str,title:(&'static str,&'static str),notes:&'static [(&'static str,&'static str)]}
 const RELEASES:&[Release]=&[
+ Release{version:"3.3.3",title:("Venbu 3.3.3 — szybsza kopia GRAJ+","Venbu 3.3.3 — faster PLAY+ copies"),notes:&[
+ ("GRAJ+ może kopiować paczki zasobów i shadery na dwóch wątkach. Lekka sesja nadal je pomija.","PLAY+ can copy resource packs and shaders on two threads. Light sessions still skip them."),
+ ("Historia startu pokazuje osobno ustawienia, paczki z shaderami, mody i finalizację sesji.","Launch history separates settings, packs and shaders, mods and session finalization.")]},
  Release{version:"3.3.2",title:("Venbu 3.3.2 — pomiary i płynność","Venbu 3.3.2 — timings and frame pacing"),notes:&[
  ("Ustawienia → Wydajność: czasy ostatnich 12 uruchomień GRAJ i GRAJ+ w bieżącym oknie launchera.","Settings → Performance: inspect up to 12 recent PLAY and PLAY+ launches in this launcher session."),
  ("Równoległa kontrola większych zestawów modów i wspólny odczyt danych do Smart RAM i Core.","Parallel checks for larger mod sets and shared mod inventory for Smart RAM and Core."),
