@@ -8,6 +8,12 @@ pub fn versions()->R<Vec<(String,String)>> {let c=client()?;let m=json(&c,"https
 fn client()->R<reqwest::blocking::Client>{Ok(reqwest::blocking::Client::builder().user_agent(concat!("VenbuLauncher/",env!("CARGO_PKG_VERSION"))).connect_timeout(std::time::Duration::from_secs(15)).timeout(std::time::Duration::from_secs(180)).build()?)}
 fn json(c:&reqwest::blocking::Client,url:&str)->R<Value>{Ok(c.get(url).send()?.error_for_status()?.json()?)}
 const MANIFEST_LIMIT:u64=8*1024*1024;
+fn read_limited_json(input:impl Read,limit:u64)->R<Value>{
+ let mut bytes=Vec::new();
+ input.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
+ if bytes.len() as u64>limit{return Err("JSON exceeds size limit".into())}
+ Ok(serde_json::from_slice(&bytes)?)
+}
 fn manifest_has_version(v:&Value,mc:&str)->bool{
  v["versions"].as_array().is_some_and(|a|a.iter().any(|e|e["id"].as_str()==Some(mc)&&e["sha1"].as_str().is_some_and(|h|h.len()==40&&h.bytes().all(|b|b.is_ascii_hexdigit()))))
 }
@@ -17,7 +23,7 @@ fn launch_manifest(c:&reqwest::blocking::Client,root:&Path,mc:&str)->R<Value>{
  let path=dir.join("version-manifest-v2.json");
  if let Ok(meta)=plain_meta(&path){
   if meta.is_file()&&meta.len()<=MANIFEST_LIMIT&&meta.modified().ok().and_then(|t|t.elapsed().ok()).is_some_and(|age|age<std::time::Duration::from_secs(900)){
-   if let Ok(file)=fs::File::open(&path){if let Ok(v)=serde_json::from_reader::<_,Value>(file.take(MANIFEST_LIMIT+1)){if manifest_has_version(&v,mc){return Ok(v)}}}
+   if let Ok(file)=fs::File::open(&path){if let Ok(v)=read_limited_json(file,MANIFEST_LIMIT){if manifest_has_version(&v,mc){return Ok(v)}}}
   }
  }
  let mut bytes=Vec::new();c.get("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json").send()?.error_for_status()?.take(MANIFEST_LIMIT+1).read_to_end(&mut bytes)?;
@@ -955,7 +961,7 @@ fn install_core(dir:&Path,mc:&str)->R<()> {
 fn core_metadata(bytes:&[u8])->R<Value>{
  let mut archive=zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
  let entry=archive.by_name("fabric.mod.json")?;
- let metadata:Value=serde_json::from_reader(entry.take(1048576))?;
+ let metadata=read_limited_json(entry,1048576)?;
  Ok(metadata)
 }
 fn core_digest(bytes:&[u8])->String{format!("{:x}",sha2::Sha256::digest(bytes))}
@@ -969,7 +975,7 @@ fn write_core_receipt(dir:&Path,bytes:&[u8],name:&str)->R<()>{
 // Only retire previously managed copies, never arbitrary imported mods. Keep the old bytes for rollback.
 fn retire_other_core(dir:&Path,expected:Option<&str>)->R<()>{
  let managed=dir.join("venbu-core-managed");
- let rows=crate::mod_library::scan(dir)?;
+ let rows=crate::mod_library::scan_active_root(dir)?;
  let mut retire=Vec::new();
  for row in rows.iter().filter(|r|r.enabled&&r.ids.contains("venbu_core")&&Some(r.name.as_str())!=expected){
   if !plain_meta(&row.path)?.is_file()||fs::metadata(&row.path)?.len()>32*1024*1024{return Err("Invalid installed Core file".into())}
@@ -1071,7 +1077,7 @@ fn install_forge(c:&reqwest::blocking::Client,root:&Path,mc:&str,java:&Path,neo:
  let promos=json(c,"https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json")?;let v=promos["promos"][format!("{mc}-recommended")].as_str().or_else(||promos["promos"][format!("{mc}-latest")].as_str()).ok_or("Forge unavailable")?;
  ("https://maven.minecraftforge.net/net/minecraftforge/forge","forge",format!("{mc}-{v}"))};
  let url=format!("{base}/{version}/{artifact}-{version}-installer.jar");let installer=root.join("installers").join(format!("{artifact}-{version}-installer.jar"));let hash=c.get(format!("{url}.sha1")).send()?.error_for_status()?.text()?;download(c,&url,&installer,hash.trim())?;
- let (id,profile)={let mut z=zip::ZipArchive::new(fs::File::open(&installer)?)?;let p:Value=serde_json::from_reader(z.by_name("install_profile.json")?)?;let v:Value=if p.get("versionInfo").is_some(){p["versionInfo"].clone()}else{serde_json::from_reader(z.by_name("version.json")?)?};(s(&v["id"])?.to_owned(),v)};
+ let (id,profile)={let mut z=zip::ZipArchive::new(fs::File::open(&installer)?)?;let p:Value=serde_json::from_reader(std::io::BufReader::new(z.by_name("install_profile.json")?))?;let v:Value=if p.get("versionInfo").is_some(){p["versionInfo"].clone()}else{serde_json::from_reader(std::io::BufReader::new(z.by_name("version.json")?))?};(s(&v["id"])?.to_owned(),v)};
  safe_component(&id)?;
  let target=root.join("versions").join(&id).join(format!("{id}.json"));if target.is_file(){let installed:Value=serde_json::from_slice(&fs::read(&target)?)?;if installed["id"]==profile["id"]{return Ok(installed)}}
  let vanilla=root.join("versions").join(mc);fs::create_dir_all(&vanilla)?;fs::write(vanilla.join(format!("{mc}.json")),serde_json::to_vec(meta)?)?;download(c,s(&meta["downloads"]["client"]["url"])?,&vanilla.join(format!("{mc}.jar")),s(&meta["downloads"]["client"]["sha1"])?)?;
@@ -1604,4 +1610,21 @@ fn parallel_asset_scan_preserves_order_and_invalidates_changed_objects(){
  let fresh=observe_assets(root,&jobs,4).unwrap();
  assert_eq!(pending_assets(&jobs,fresh,&mut known),(9,vec![1,7,16]));
  assert_eq!(known.len(),14);
+}
+
+#[test]
+fn bounded_manifest_read_batches_io(){
+ struct Counted<'a>{data:&'a [u8],calls:usize}
+ impl Read for Counted<'_>{
+  fn read(&mut self,out:&mut [u8])->std::io::Result<usize>{self.calls+=1;self.data.read(out)}
+ }
+ let mut payload=br#"{"versions":[{"id":"1.21.4","sha1":"0123456789012345678901234567890123456789"}]}"#.to_vec();
+ payload.resize(256*1024,b' ');
+ let limit=payload.len() as u64;
+ let mut reader=Counted{data:&payload,calls:0};
+ let parsed=read_limited_json(&mut reader,limit).unwrap();
+ assert!(manifest_has_version(&parsed,"1.21.4"));
+ assert!(reader.calls<256,"unexpected read calls: {}",reader.calls);
+ assert!(read_limited_json(payload.as_slice(),limit-1).is_err());
+ assert!(read_limited_json(&b"{broken"[..],limit).is_err());
 }
