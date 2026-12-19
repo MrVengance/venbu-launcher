@@ -59,7 +59,7 @@ pub fn monitor(mut child:Child,dir:PathBuf,mut cap:Option<CapFile>)->std::sync::
  let item=Live{cap:cap.as_ref().map(|f|f.value),sample:None,pid:child.id(),dir:dir.clone(),since:Instant::now(),send};
  if let Ok(mut list)=LIVE.lock(){list.push(item);}
  std::thread::spawn(move||{
-  let log=dir.join("venbu-game.log");let mut last_len=None;let mut unchanged=Instant::now();let mut warned=false;
+  let log=dir.join("venbu-game.log");let mut tail=crate::benchmark::SampleTail::default();let mut last_len=None;let mut unchanged=Instant::now();let mut warned=false;
   let _=write_status(&dir,"Game process running");
   let pid=child.id();let mut hung=false;let mut next_diagnostic=Instant::now();
   loop{
@@ -68,7 +68,7 @@ pub fn monitor(mut child:Child,dir:PathBuf,mut cap:Option<CapFile>)->std::sync::
    if Instant::now()>=next_diagnostic{next_diagnostic=Instant::now()+Duration::from_secs(5);
    let len=fs::metadata(&log).ok().map(|m|m.len());
    if len!=last_len{
-    let sample=crate::benchmark::latest_game_sample(&log);
+    let sample=tail.update(&log);
     if let Ok(mut list)=LIVE.lock(){if let Some(row)=list.iter_mut().find(|r|r.pid==pid){row.sample=sample;}}
    }
    let is_hung=window_hung(pid);
