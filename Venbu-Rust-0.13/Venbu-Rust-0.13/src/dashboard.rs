@@ -266,7 +266,7 @@ impl App{
      ui_shell::navigation(&mut app,ctx);ui_shell::status(&mut app,ctx);ui_shell::sidebar(&mut app,ctx);
      egui::CentralPanel::default().frame(egui::Frame::new().inner_margin(18)).show(ctx,|ui|{
       let limit=ui.max_rect();
-      if matches!(tab,2|3|4){egui::ScrollArea::vertical().id_salt(("test-page",tab,sub)).auto_shrink([false,false]).show(ui,|ui|app.render_page(ui,ctx,false,Duration::from_secs(1)));}else{app.render_page(ui,ctx,false,Duration::from_secs(1));}
+      if matches!(tab,2|3|4)||(tab==0&&app.dashboard.page!=3){egui::ScrollArea::vertical().id_salt(("test-page",tab,sub)).auto_shrink([false,false]).show(ui,|ui|app.render_page(ui,ctx,false,Duration::from_secs(1)));}else{app.render_page(ui,ctx,false,Duration::from_secs(1));}
       let used=ui.min_rect();
       assert!(used.right()<=limit.right()+3.,"tab {tab} / {sub}: horizontal overflow at {width}x{height}: {:?} vs {:?}",used,limit);
       assert!(used.bottom()<=limit.bottom()+3.,"tab {tab} / {sub}: vertical overflow at {width}x{height}: {:?} vs {:?}",used,limit);
