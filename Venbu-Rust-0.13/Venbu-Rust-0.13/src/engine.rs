@@ -187,11 +187,11 @@ fn verify_library(c:&reqwest::blocking::Client,job:&LibraryJob,buffer:&mut [u8])
   }
  }
 }
-fn verify_libraries(c:&reqwest::blocking::Client,jobs:&[LibraryJob])->R<()>{
+fn verify_libraries(c:&reqwest::blocking::Client,jobs:&[LibraryJob],active_sessions:usize)->R<()>{
  use std::sync::atomic::{AtomicUsize,AtomicBool,Ordering};
  let next=AtomicUsize::new(0);let stop=AtomicBool::new(false);
  std::thread::scope(|scope|->R<()>{
-  let workers=crate::performance::launch_workers(crate::performance::logical_cpus(),jobs.len(),crate::performance::memory().1).min(8).min(jobs.len());
+  let workers=crate::performance::session_workers(crate::performance::logical_cpus(),jobs.len(),crate::performance::memory().1,active_sessions).min(8).min(jobs.len());
   let mut handles=Vec::new();
   for _ in 0..workers{
    let next=&next;let stop=&stop;
@@ -228,7 +228,7 @@ fn verify_libraries(c:&reqwest::blocking::Client,jobs:&[LibraryJob])->R<()>{
  #[test]fn local_missing_library_reports_filename(){
   let d=tempfile::tempdir().unwrap();
   let jobs=[LibraryJob{path:d.path().join("missing.jar"),source:LibrarySource::Local}];
-  let err=verify_libraries(&client().unwrap(),&jobs).unwrap_err().to_string();
+  let err=verify_libraries(&client().unwrap(),&jobs,0).unwrap_err().to_string();
   assert!(err.contains("missing.jar"));
  }
 }
@@ -724,7 +724,7 @@ pub fn launch_with_server(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,p
  let game_hash=s(&meta["downloads"]["client"]["sha1"])?;
  std::thread::scope(|scope|->R<()>{
   let game=scope.spawn(||download(&c,game_url,&jar,game_hash).map_err(|e|e.to_string()));
-  let libraries=verify_libraries(&c,&library_jobs);
+  let libraries=verify_libraries(&c,&library_jobs,active_sessions);
   let result=game.join().map_err(|_|"Game verification worker stopped")?;
   libraries?;
   result?;
@@ -755,9 +755,11 @@ pub fn launch_with_server(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,p
 std::thread::scope(|scope|->R<()>{
  let workers=crate::performance::session_workers(crate::performance::logical_cpus(),jobs.len(),crate::performance::memory().1,active_sessions);
  let mut handles=vec![];
+ let (notify,finished)=std::sync::mpsc::channel::<()>();
  for _ in 0..workers{
+  let signal=notify.clone();
   let c=&c;let assets=&assets;let jobs=&jobs;let next=&next;let stop=&stop;let completed=&completed;
-  handles.push(scope.spawn(move||->Result<(),String>{let mut buffer=vec![0u8;65536];loop{
+  handles.push(scope.spawn(move||->Result<(),String>{let _signal=signal;let mut buffer=vec![0u8;65536];loop{
    if stop.load(std::sync::atomic::Ordering::Relaxed){break}
    let i=next.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
    let Some((h,size))=jobs.get(i)else{break};
@@ -765,10 +767,11 @@ std::thread::scope(|scope|->R<()>{
    completed.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
   }Ok(())}));
  }
+ drop(notify);
  let mut last=usize::MAX;
  while handles.iter().any(|h|!h.is_finished()){
   let done=completed.load(std::sync::atomic::Ordering::Relaxed);if done!=last{progress(&format!("VENBU_ASSETS {done}/{}",jobs.len()));last=done;}
-  std::thread::sleep(std::time::Duration::from_millis(100));
+  if let Err(std::sync::mpsc::RecvTimeoutError::Disconnected)=finished.recv_timeout(std::time::Duration::from_millis(100)){break}
  }
  let mut error=None;for h in handles{match h.join(){Ok(Ok(()))=>{},Ok(Err(e))=>{error.get_or_insert(e);},Err(_)=>{stop.store(true,std::sync::atomic::Ordering::Relaxed);error.get_or_insert("Asset worker panic".into());}}}if let Some(e)=error{return Err(e.into())}progress(&format!("VENBU_ASSETS {}/{}",completed.load(std::sync::atomic::Ordering::Relaxed),jobs.len()));Ok(())
 })?;
