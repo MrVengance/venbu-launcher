@@ -156,6 +156,7 @@ pub fn sidebar(app:&mut App,ctx:&egui::Context){
     let action=slant(ui,label,w,46.,true,ready);
     if action.clicked(){app.play();}
     if !ready{action.on_hover_text(if app.account.as_ref().is_none_or(|a|a.expired()){tr("Zaloguj się do Microsoft, aby zagrać.")}else{tr("W TOKU")});}
+    if plus&&ui.button(tr("Aktywne sesje")).clicked(){app.tab=3;}
     if ui.button(tr("Wersje i konto")).clicked(){app.tab=0;app.dashboard.page=2;}
     let summary=format!("{}  ·  Minecraft {}  ·  {}: {}",app.cfg.label(&app.cfg.active()),app.cfg.mc,tr("Aktywne sesje"),app.sessions.active());
     ui.add(egui::Label::new(egui::RichText::new(&summary).strong()).truncate()).on_hover_text(summary);
@@ -300,4 +301,37 @@ pub fn login_panel(app:&mut App,ctx:&egui::Context){
    }
   });
  });
+}
+
+pub fn session_manager(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context){
+ let live=crate::guardian::live();
+ let pl=app.cfg.language==crate::i18n::Language::Pl;
+ if live.is_empty(){return}
+ ctx.request_repaint_after(std::time::Duration::from_secs(2));
+ panel(ui,|ui|{
+  ui.horizontal_wrapped(|ui|{
+   ui.heading(tr("Aktywne sesje"));
+   if ui.button(if pl{"FPS następnej sesji"}else{"Next session FPS"}).clicked(){app.tab=2;app.settings_page=1;}
+  });
+  for row in live{
+   ui.separator();
+   ui.push_id(row.pid,|ui|{
+    ui.horizontal_wrapped(|ui|{
+     let seconds=row.since.elapsed().as_secs();
+     ui.label(egui::RichText::new(format!("Minecraft · PID {} · {}:{:02}",row.pid,seconds/60,seconds%60)).strong()).on_hover_text(row.dir.display().to_string());
+     if let Some((fps,heap))=row.sample{ui.colored_label(crate::theme::accent(ctx),format!("{fps:.0} FPS · JVM {heap:.0} MiB")).on_hover_text(if pl{"Ostatnia próbka Venbu Core"}else{"Last Venbu Core sample"});}
+     if ui.button(if pl{"Przełącz"}else{"Focus"}).clicked(){let _=row.send.try_send(false);}
+     if ui.button(tr("Folder")).clicked(){if let Err(e)=open_folder(&row.dir){app.status=e;}}
+     let key=ui.id().with("close-game");
+     let confirm=ctx.data_mut(|d|d.get_temp::<std::time::Instant>(key)).is_some_and(|t|t.elapsed().as_secs()<5);
+     let label=match(pl,confirm){(true,true)=>"Potwierdź zamknięcie",(true,false)=>"Zamknij grę",(false,true)=>"Confirm close",_=>"Close game"};
+     if ui.button(label).clicked(){
+      if confirm{let _=row.send.try_send(true);ctx.data_mut(|d|d.remove::<std::time::Instant>(key));}
+      else{ctx.data_mut(|d|d.insert_temp(key,std::time::Instant::now()));}
+     }
+    });
+   });
+  }
+ });
+ ui.add_space(12.);
 }
