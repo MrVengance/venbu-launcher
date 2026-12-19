@@ -52,7 +52,8 @@ pub fn inspect(dir:&Path)->Result<String,String>{
  let mut bytes=Vec::new();f.take(1024*1024).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
  let log=String::from_utf8_lossy(&bytes);let findings=classify(&log);
  // Do not display raw log lines, credentials, usernames or server addresses.
- let mut report=if findings.is_empty(){format!("Nie rozpoznano typowych błędów w końcowych {} KB logu. To nie wyklucza awarii.",bytes.len()/1024)}else{format!("Rozpoznane kategorie: {}\n{}",findings.len(),findings.join("\n"))};if let Some(s)=universal_summary(&log){report.push_str("\n");report.push_str(&s);}Ok(report)
+ let mut report=if findings.is_empty(){format!("Nie rozpoznano typowych błędów w końcowych {} KB logu. To nie wyklucza awarii.",bytes.len()/1024)}else{format!("Rozpoznane kategorie: {}\n{}",findings.len(),findings.join("\n"))};for id in mixin_candidates(&log){report.push_str(&format!("\nŚlad Mixin · {id} — sprawdź zgodność tego moda i jego zależności. To wskazówka, nie potwierdzenie przyczyny."));}
+ if let Some(s)=universal_summary(&log){report.push_str("\n");report.push_str(&s);}Ok(report)
 }
 #[cfg(test)]mod tests{use super::*;#[test]fn known_errors(){assert_eq!(classify("java.lang.OutOfMemoryError: Java heap space").len(),1);assert_eq!(classify("MixinApplyError and UnsupportedClassVersionError").len(),2);}#[test]fn no_raw_data(){assert!(classify("access_token=secret test name").is_empty());}}
 
@@ -108,3 +109,19 @@ pub fn guardian_report(dir:&Path,mc:&str,loader:&str)->Result<String,String>{
  Ok(out)
 }
 #[cfg(test)]mod guardian_report_tests{use super::*;#[test]fn compares_context_without_exporting_it(){let d=tempfile::tempdir().unwrap();fs::create_dir(d.path().join("mods")).unwrap();let key="0123456789012345678901234567890123456789";fs::write(d.path().join("venbu-last-clean-context.txt"),key).unwrap();fs::write(d.path().join("venbu-game.log"),format!("VENBU_CONTEXT {key}\nOutOfMemoryError PRIVATE_TOKEN")).unwrap();let r=guardian_report(d.path(),"1.21.4","fabric").unwrap();assert!(r.contains("matches"));assert!(!r.contains(key));assert!(!r.contains("PRIVATE_TOKEN"));}}
+
+fn mixin_candidates(log:&str)->std::collections::BTreeSet<String>{
+ let mut ids=std::collections::BTreeSet::new();
+ for line in log.lines().rev(){
+  if !line.contains("Mixin")&&!line.contains("mixin"){continue}
+  let Some((_,tail))=line.split_once("from mod ") else{continue};
+  let id=tail.split_ascii_whitespace().next().unwrap_or("").trim_matches(|c|matches!(c,':'|','|')'));
+  if (2..=64).contains(&id.len())&&id.as_bytes()[0].is_ascii_lowercase()&&id.bytes().all(|c|c.is_ascii_lowercase()||c.is_ascii_digit()||c==b'_'||c==b'-'){ids.insert(id.to_owned());}
+  if ids.len()==4{break}
+ }
+ ids
+}
+#[test]fn mixin_report_only_extracts_ids(){
+ let ids=mixin_candidates("Mixin error from mod sodium: failed\nMixin from mod ../path\nMixin from mod user@example.com");
+ assert_eq!(ids.len(),1);assert!(ids.contains("sodium"));
+}
