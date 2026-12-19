@@ -103,7 +103,23 @@ pub(crate) fn for_loader(m:&ModFile,loader:&str)->ModFile{
  else if !m.by_loader.is_empty(){row.ids.clear();row.mc_rules.clear();row.required.clear();}
  row
 }
-pub fn unverified_active_for(rows:&[ModFile],loader:&str)->Vec<String>{let selected=rows.iter().filter(|m|m.enabled).map(|m|for_loader(m,loader)).collect::<Vec<_>>();unverified_active(&selected)}
+// describe() aggregates all loaders. Borrow a single matching descriptor
+// only if it has exactly the same fields as the selected projection.
+fn selected_row<'a>(m:&'a ModFile,loader:&str)->std::borrow::Cow<'a,ModFile>{
+ let key=if loader=="quilt"&&!m.by_loader.contains_key("quilt")&&!m.loader_errors.contains_key("quilt"){"fabric"}else{loader};
+ if m.error.is_none()&&m.by_loader.get(key).is_some_and(|meta|
+  meta.ids==m.ids&&meta.mc_rules==m.mc_rules&&meta.required==m.required){
+  return std::borrow::Cow::Borrowed(m)
+ }
+ std::borrow::Cow::Owned(for_loader(m,loader))
+}
+pub fn unverified_active_for(rows:&[ModFile],loader:&str)->Vec<String>{
+ rows.iter().filter(|m|m.enabled).filter_map(|m|{
+  let selected=selected_row(m,loader);
+  if !blocking_metadata(&selected){return None}
+  Some(format!("{}\n  {}",selected.name,selected.error.as_deref().unwrap_or("Unknown metadata error")))
+ }).take(20).collect()
+}
 // Separate runtime files from the complete, recursive library.
 pub fn is_root_mod(dir:&Path,m:&ModFile)->bool{m.path.parent()==Some(dir.join("mods").as_path())}
 // Show unreadable active runtime files even if no Minecraft version can be inferred.
@@ -386,6 +402,25 @@ pub fn install_new(stage:&Path,dst:&Path,files:&[PathBuf])->R<usize>{
   assert_eq!(LibraryView::new(rows.clone(),&p,"",3).visible.len(),1);
   assert!(!all.matches(&std::sync::Arc::new((*rows).clone()),&p,"",0));fs::remove_dir_all(p).unwrap();
  }
+ #[test]fn selected_metadata_matches_owned_projection(){
+  let p=root();
+  jar(&p.join("mods/a.jar"),"alpha");
+  fs::write(p.join("mods/b.jar"),b"broken").unwrap();
+  let rows=scan(&p).unwrap();
+  assert!(matches!(selected_row(&rows[0],"fabric"),std::borrow::Cow::Borrowed(_)));
+  for loader in ["fabric","quilt","forge","neoforge"]{
+   let owned=rows.iter().map(|m|for_loader(m,loader)).collect::<Vec<_>>();
+   assert_eq!(unverified_active_for(&rows,loader),unverified_active(&owned));
+   for (raw,expected) in rows.iter().zip(&owned){
+    let view=selected_row(raw,loader);
+    assert_eq!(view.ids,expected.ids);
+    assert_eq!(view.mc_rules,expected.mc_rules);
+    assert_eq!(view.required,expected.required);
+    assert_eq!(view.error,expected.error);
+   }
+  }
+  fs::remove_dir_all(p).unwrap();
+ }
  #[test]fn live_refresh_reuses_only_unchanged_views(){
   let p=root();
   let first=refresh_live(&p,None).unwrap().unwrap();
@@ -437,7 +472,7 @@ pub fn preflight_rows(rows:&[ModFile],mc:&str,loader:&str)->Vec<String>{
  let mut ids=std::collections::BTreeMap::<String,String>::new();
  let mut issues=Vec::new();
  for original in rows.iter().filter(|m|m.enabled){
-  let selected=for_loader(original,loader);let m=&selected;
+  let selected=selected_row(original,loader);let m=selected.as_ref();
   if m.error.is_some(){issues.push(format!("Plik: {} | {}",m.name,m.error.as_deref().unwrap_or("Unknown metadata error")));continue}
   // Managed Core is checked and replaced by its own receipt-based installer.
   if m.ids.contains("venbu_core"){continue}
