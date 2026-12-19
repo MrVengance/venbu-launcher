@@ -307,7 +307,10 @@ pub fn session_manager(app:&mut App,ui:&mut egui::Ui,ctx:&egui::Context){
  let live=crate::guardian::live();
  let pl=app.cfg.language==crate::i18n::Language::Pl;
  if live.is_empty(){return}
- ctx.request_repaint_after(std::time::Duration::from_secs(2));
+ if ctx.input(|i|i.viewport().focused.unwrap_or(true)){
+  crate::guardian::request_metrics();
+  ctx.request_repaint_after(std::time::Duration::from_secs(2));
+ }
  panel(ui,|ui|{
   ui.horizontal_wrapped(|ui|{
    ui.heading(tr("Aktywne sesje"));
