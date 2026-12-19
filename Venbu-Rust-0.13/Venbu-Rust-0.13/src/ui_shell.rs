@@ -214,7 +214,7 @@ pub fn page_header(ui:&mut egui::Ui,tab:usize){let (title,sub)=match tab{0=>(tr(
 // and a single accent line. Avoid placing text over unpredictable custom images.
 pub fn hero(ui:&mut egui::Ui,app:&App,loader:&str,mapped:bool){
  let width=ui.available_width().max(1.);
- let (rect,_)=ui.allocate_exact_size(egui::vec2(width,214.),egui::Sense::hover());
+ let (rect,_)=ui.allocate_exact_size(egui::vec2(width,180.),egui::Sense::hover());
  let p=ui.painter_at(rect);
  p.rect_filled(rect,0.,ui.visuals().window_fill);
  let split=rect.left()+(width*0.49).max(315.).min(width);
@@ -226,12 +226,12 @@ pub fn hero(ui:&mut egui::Ui,app:&App,loader:&str,mapped:bool){
   for i in 0..24{let x=landscape.left()+i as f32*2.;let a=((1.-i as f32/24.).powi(2)*245.) as u8;let c=ui.visuals().window_fill;let fade=egui::Color32::from_rgba_unmultiplied(c.r(),c.g(),c.b(),a);p.with_clip_rect(landscape).rect_filled(egui::Rect::from_min_size(egui::pos2(x,rect.top()),egui::vec2(2.2,rect.height())),0.,fade);}
  }
  let x=rect.left()+24.;let right=(split-20.).max(x+16.);let region=|y:f32,h:f32|egui::Rect::from_min_max(egui::pos2(x,rect.top()+y),egui::pos2(right,rect.top()+y+h));
- let accent=crate::theme::accent(ui.ctx());p.rect_filled(egui::Rect::from_min_size(egui::pos2(x,rect.top()+24.),egui::vec2(34.,3.)),0.,accent);
- fit_text(&p,region(36.,20.),"MINECRAFT / JAVA EDITION",12.,accent,true);
- fit_text(&p,region(60.,54.),&format!("Minecraft {}",app.cfg.mc),if width<700.{30.}else{38.},ui.visuals().text_color(),true);
- fit_text(&p,region(116.,27.),&format!("{loader}  ·  {}",if mapped{"Venbu Core"}else{"Universal Core"}),15.,egui::Color32::WHITE,true);
+ let accent=crate::theme::accent(ui.ctx());p.rect_filled(egui::Rect::from_min_size(egui::pos2(x,rect.top()+17.),egui::vec2(44.,3.)),0.,accent);
+ fit_text(&p,region(30.,20.),&app.cfg.label(&app.cfg.active()),12.,accent,true);
+ fit_text(&p,region(51.,54.),&format!("Minecraft {}",app.cfg.mc),if width<700.{30.}else{38.},ui.visuals().text_color(),true);
+ fit_text(&p,region(108.,27.),&format!("{loader}  ·  {}",if mapped{"Venbu Core"}else{"Universal Core"}),15.,egui::Color32::WHITE,true);
  let (state,color)=if app.sessions.preparing(){let label=if app.sessions.active()>0{"GRAJ+"}else{"GRAJ"};let label=if app.cfg.language==crate::i18n::Language::Pl{label}else if label=="GRAJ+"{"PLAY+"}else{"PLAY"};let stage=if app.status.starts_with("VENBU_ASSETS "){tr("Zasoby gry")}else{app.status.lines().next().unwrap_or("")};(format!("{label}  ·  {}",stage.chars().take(100).collect::<String>()),accent)}else if app.sessions.active()>0{(format!("{}: {}",tr("Aktywne sesje"),app.sessions.active()),GREEN)}else if app.can_play(){(tr("Gotowy do gry").to_owned(),GREEN)}else{(tr("Sprawdź konto i stan instancji").to_owned(),MUTED)};
- p.circle_filled(egui::pos2(x+4.,rect.top()+175.),3.5,color);fit_text(&p,egui::Rect::from_min_max(region(162.,26.).min+egui::vec2(14.,0.),region(162.,26.).max),&state,14.,color,true);
+ p.circle_filled(egui::pos2(x+4.,rect.top()+154.),3.5,color);fit_text(&p,egui::Rect::from_min_max(region(141.,26.).min+egui::vec2(14.,0.),region(141.,26.).max),&state,14.,color,true);
 }
 pub fn open_folder(path:&std::path::Path)->Result<String,String>{
  std::fs::create_dir_all(path).map_err(|e|e.to_string())?;
