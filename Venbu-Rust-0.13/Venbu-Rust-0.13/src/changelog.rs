@@ -3,6 +3,9 @@ use super::{App,egui,tr,ui_shell};
 pub const CURRENT:&str=env!("CARGO_PKG_VERSION");
 struct Release{version:&'static str,title:(&'static str,&'static str),notes:&'static [(&'static str,&'static str)]}
 const RELEASES:&[Release]=&[
+ Release{version:"3.3.5",title:("Venbu 3.3.5 — przygotowanie gry","Venbu 3.3.5 — launch preparation"),notes:&[
+ ("GRAJ i GRAJ+ mogą przygotować indeks zasobów w trakcie sprawdzania bibliotek. Zweryfikowane dane JSON trafiają bezpośrednio do odczytu.","PLAY and PLAY+ can prepare the asset index during library checks. Cached JSON is parsed directly from the verified bytes."),
+ ("Przy większych zestawach modów launcher może odczytywać metadane dwóch archiwów jednocześnie.","For larger mod sets, the launcher can read metadata from two archives at once.")]},
  Release{version:"3.3.4",title:("Venbu 3.3.4 — zasoby gry i biblioteka modów","Venbu 3.3.4 — game assets and mod library"),notes:&[
  ("Szybszy odczyt katalogu wersji i mniej kopiowania metadanych podczas sprawdzania modów. Kontrola Core pomija wyłączone archiwa.","Buffered version catalog reads and less metadata copying during mod checks. Core checks skip disabled archives."),
  ("Równoległy odczyt metadanych dużych zestawów zasobów. Podczas gry launcher ogranicza liczbę wątków skanowania.","Large asset sets use parallel metadata reads with fewer scan threads while playing."),
