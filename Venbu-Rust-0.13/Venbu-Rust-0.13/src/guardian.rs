@@ -31,10 +31,32 @@ pub fn preflight(runtime:&Path,instance:&Path,playing:bool)->R<()>{
  Ok(())
 }
 pub type GameExit=Result<bool,String>;
-pub fn monitor(mut child:Child,dir:PathBuf)->std::sync::mpsc::Receiver<GameExit>{
+pub struct CapFile{file:tempfile::NamedTempFile,pub value:u32}
+impl CapFile{
+ pub fn create(dir:&Path,value:u32)->io::Result<Self>{
+  let file=tempfile::Builder::new().prefix("venbu-fps-").suffix(".bin").tempfile_in(dir)?;
+  let mut cap=Self{file,value};cap.set(value)?;Ok(cap)
+ }
+ pub fn name(&self)->&str{self.file.path().file_name().and_then(|n|n.to_str()).unwrap_or("")}
+ fn set(&mut self,value:u32)->io::Result<()>{
+  use std::io::{Seek,Write};
+  if !matches!(value,0|15|30|60){return Err(io::Error::from(io::ErrorKind::InvalidInput))}
+  let out=self.file.as_file_mut();out.rewind()?;out.write_all(&[value as u8])?;self.value=value;Ok(())
+ }
+}
+#[test]fn isolated_session_caps(){
+ let tmp=tempfile::tempdir().unwrap();
+ let mut a=CapFile::create(tmp.path(),30).unwrap();
+ let b=CapFile::create(tmp.path(),15).unwrap();
+ a.set(60).unwrap();assert!(a.set(90).is_err());
+ assert_eq!(fs::read(a.file.path()).unwrap(),vec![60u8]);
+ assert_eq!(fs::read(b.file.path()).unwrap(),vec![15u8]);
+}
+pub enum Action{Window(bool),Limit(u32)}
+pub fn monitor(mut child:Child,dir:PathBuf,mut cap:Option<CapFile>)->std::sync::mpsc::Receiver<GameExit>{
  let(tx,rx)=std::sync::mpsc::channel();
  let (send,commands)=std::sync::mpsc::sync_channel(2);
- let item=Live{sample:None,pid:child.id(),dir:dir.clone(),since:Instant::now(),send};
+ let item=Live{cap:cap.as_ref().map(|f|f.value),sample:None,pid:child.id(),dir:dir.clone(),since:Instant::now(),send};
  if let Ok(mut list)=LIVE.lock(){list.push(item);}
  std::thread::spawn(move||{
   let log=dir.join("venbu-game.log");let mut last_len=None;let mut unchanged=Instant::now();let mut warned=false;
@@ -42,19 +64,27 @@ pub fn monitor(mut child:Child,dir:PathBuf)->std::sync::mpsc::Receiver<GameExit>
   let pid=child.id();let mut hung=false;let mut next_diagnostic=Instant::now();
   loop{
    match child.try_wait(){Ok(Some(code))=>{let _=clear_exited_game(&child,&dir);if code.success(){let _=record_clean_session(&dir,&log);}let _=write_status(&dir,if code.success(){"Game exited normally"}else{"Game exited with an error. Check diagnostics."});let _=tx.send(Ok(code.success()));break},Err(e)=>{let _=tx.send(Err(e.to_string()));break},_=>{}}
-   if let Ok(close)=commands.try_recv(){window_action(pid,Some(close));}
+
    if Instant::now()>=next_diagnostic{next_diagnostic=Instant::now()+Duration::from_secs(5);
-   if fs::metadata(&log).ok().map(|m|m.len())!=last_len{
+   let len=fs::metadata(&log).ok().map(|m|m.len());
+   if len!=last_len{
     let sample=crate::benchmark::latest_game_sample(&log);
     if let Ok(mut list)=LIVE.lock(){if let Some(row)=list.iter_mut().find(|r|r.pid==pid){row.sample=sample;}}
    }
    let is_hung=window_hung(pid);
    if is_hung!=hung{hung=is_hung;let _=write_status(&dir,if hung{"Windows reports an unresponsive game window. No process was terminated."}else{"Game process running"});}
-   let len=fs::metadata(&log).ok().map(|m|m.len());
    if len!=last_len{last_len=len;unchanged=Instant::now();if warned&&!hung{let _=write_status(&dir,"Game process running");warned=false;}}
    else if !hung&&!warned&&unchanged.elapsed()>=Duration::from_secs(180){let _=write_status(&dir,"Game process running; no recent log output. This does not establish a freeze.");warned=true;}
    }
-   std::thread::sleep(Duration::from_millis(500));
+   match commands.recv_timeout(Duration::from_millis(750)){
+    Ok(Action::Window(close))=>{if matches!(child.try_wait(),Ok(None)){window_action(pid,Some(close));}}
+    Ok(Action::Limit(value))=>if let Some(file)=cap.as_mut(){
+     let current=file.set(value).ok().map(|_|value);
+     if let Ok(mut list)=LIVE.lock(){if let Some(row)=list.iter_mut().find(|r|r.pid==pid){row.cap=current;}}
+    },
+    Err(std::sync::mpsc::RecvTimeoutError::Disconnected)=>std::thread::sleep(Duration::from_millis(750)),
+    Err(_)=>{}
+   }
   }
   if let Ok(mut list)=LIVE.lock(){list.retain(|v|v.pid!=pid);}
  });rx
@@ -73,7 +103,7 @@ pub fn report(runtime:&Path,instance:&Path)->R<String>{
 // A Java process alone is not proof of game startup. Require its visible,
  // responsive LWJGL/GLFW window (not a Windows Terminal or console window).
 #[derive(Clone)]
-pub struct Live{pub sample:Option<(f64,f64)>,pub pid:u32,pub dir:PathBuf,pub since:Instant,pub send:std::sync::mpsc::SyncSender<bool>}
+pub struct Live{pub cap:Option<u32>,pub sample:Option<(f64,f64)>,pub pid:u32,pub dir:PathBuf,pub since:Instant,pub send:std::sync::mpsc::SyncSender<Action>}
 static LIVE:std::sync::Mutex<Vec<Live>>=std::sync::Mutex::new(Vec::new());
 pub fn live()->Vec<Live>{LIVE.lock().map(|l|l.clone()).unwrap_or_default()}
 #[cfg(not(windows))]fn window_action(_:u32,_:Option<bool>)->bool{false}
@@ -309,7 +339,7 @@ pub fn clean_partial_cache(runtime:&Path)->R<String>{
 #[cfg(not(windows))]pub fn hide_launcher_window()->bool{false}
 #[cfg(not(windows))]pub fn restore_launcher_window(){}
 #[cfg(all(test,windows))]mod game_return_tests{use super::*;
- #[test]fn monitor_signals_exact_game_exit(){for expected in [true,false]{let d=tempfile::tempdir().unwrap();let child=std::process::Command::new("cmd.exe").args(["/D","/C",if expected{"exit /b 0"}else{"exit /b 7"}]).spawn().unwrap();let rx=monitor(child,d.path().to_owned());assert_eq!(rx.recv_timeout(Duration::from_secs(8)).unwrap().unwrap(),expected);assert!(d.path().join("venbu-process-status.txt").is_file());}}
+ #[test]fn monitor_signals_exact_game_exit(){for expected in [true,false]{let d=tempfile::tempdir().unwrap();let child=std::process::Command::new("cmd.exe").args(["/D","/C",if expected{"exit /b 0"}else{"exit /b 7"}]).spawn().unwrap();let rx=monitor(child,d.path().to_owned(),None);assert_eq!(rx.recv_timeout(Duration::from_secs(8)).unwrap().unwrap(),expected);assert!(d.path().join("venbu-process-status.txt").is_file());}}
 }
 
 #[cfg(test)]mod clean_context_tests{use super::*;#[test]fn clean_context_only_for_normal_run(){let d=tempfile::tempdir().unwrap();let p=d.path().join("log");let key="0123456789012345678901234567890123456789";fs::write(&p,format!("VENBU_CONTEXT {key}\nVENBU_GC G1\nVENBU_STARTUP_SAFE_MODE false\n")).unwrap();record_clean_session(d.path(),&p).unwrap();assert_eq!(fs::read_to_string(d.path().join("venbu-last-clean-context.txt")).unwrap().trim(),key);fs::write(&p,"VENBU_SAFE_RETRY early_exit=1\n").unwrap();assert!(record_clean_session(d.path(),&p).is_err());}}
