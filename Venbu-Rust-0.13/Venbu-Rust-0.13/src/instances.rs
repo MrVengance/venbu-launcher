@@ -236,12 +236,7 @@ pub fn clone_session(source:&Path,root:&Path,include_disabled:bool,light:bool)->
  if exists_checked(&mods)?{
   if !safe(&mods)?.is_dir(){return Err(invalid("Nieprawidłowy folder mods"))}
   let dest=stage.path().join("mods");fs::create_dir(&dest)?;
-  for e in fs::read_dir(&mods)?{let e=e?;let name=e.file_name();let n=name.to_string_lossy();
-   if crate::mod_library::active_name(&n)||(include_disabled&&crate::mod_library::disabled_base(&n).is_some()){
-    let p=e.path();if !safe(&p)?.is_file(){return Err(invalid("Nieprawidłowy plik moda"))}
-    snapshot_copy(&p,&dest.join(&name),0,&mut files,&mut bytes)?;
-   }
-  }
+  copy_session_mods(&mods,&dest,include_disabled,&mut files,&mut bytes)?;
  }
  let managed=source.join("venbu-core-managed");
  if exists_checked(&managed)?{
@@ -267,3 +262,87 @@ pub fn clone_session(source:&Path,root:&Path,include_disabled:bool,light:bool)->
  assert!(!lean.join("mods/off.jar.disabled").exists());
  assert!(source.join("mods/off.jar.disabled").is_file());
  let a=clone_parallel(&source,&root).unwrap();let b=clone_parallel(&source,&root).unwrap();assert_ne!(a,b);for p in [&a,&b]{assert_eq!(fs::read(p.join("mods/test.jar")).unwrap(),b"mod");assert!(p.join("mods/off.jar.disabled").is_file());assert!(p.join("config/settings.json").is_file());for n in ["saves","mods/archived","venbu-game.log","venbu-game-process.json","accounts.json"]{assert!(!p.join(n).exists());}}fs::write(a.join("options.txt"),b"changed").unwrap();assert_eq!(fs::read(source.join("options.txt")).unwrap(),b"original");assert_eq!(fs::read(b.join("options.txt")).unwrap(),b"original");assert!(clone_parallel(&source,&source.join("sessions")).is_err());}}
+
+struct SessionJar{src:PathBuf,dst:PathBuf,size:u64,modified:Option<SystemTime>}
+fn copy_jar_batch(batch:&[SessionJar])->R<()>{
+ use std::io::{Read,Write};
+ if batch.is_empty(){return Ok(())}
+ let mut buffer=vec![0u8;256*1024];
+ for job in batch{
+  let meta=safe(&job.src)?;
+  if !meta.is_file()||meta.len()!=job.size||meta.modified().ok()!=job.modified{return Err(invalid("Mod zmienił się przed kopiowaniem"))}
+  let mut input=fs::File::open(&job.src)?;
+  let mut output=fs::OpenOptions::new().write(true).create_new(true).open(&job.dst)?;
+  let mut left=job.size;
+  while left!=0{
+   let n=left.min(buffer.len() as u64) as usize;
+   input.read_exact(&mut buffer[..n])?;
+   output.write_all(&buffer[..n])?;
+   left-=n as u64;
+  }
+  let after=safe(&job.src)?;
+  if !after.is_file()||after.len()!=job.size||after.modified().ok()!=job.modified||input.read(&mut buffer[..1])?!=0{
+   return Err(invalid("Mod zmienił się podczas kopiowania"))
+  }
+ }
+ Ok(())
+}
+fn copy_session_mods(src:&Path,dst:&Path,disabled:bool,files:&mut usize,bytes:&mut u64)->R<()>{
+ let mut jobs=Vec::new();
+ let mut total=0u64;
+ for entry in fs::read_dir(src)?{
+  let entry=entry?;let name=entry.file_name();let n=name.to_string_lossy();
+  if !(crate::mod_library::active_name(&n)||(disabled&&crate::mod_library::disabled_base(&n).is_some())){continue}
+  let m=safe(&entry.path())?;
+  if !m.is_file(){return Err(invalid("Nieprawidłowy plik moda"))}
+  if jobs.len()>=SNAPSHOT_FILES.saturating_sub(*files)||m.len()>SNAPSHOT_MAX.saturating_sub(*bytes).saturating_sub(total){
+   return Err(invalid("Przekroczono limit kopii (8 GiB / 100 000 plików)"))
+  }
+  total+=m.len();
+  jobs.push(SessionJar{src:entry.path(),dst:dst.join(&name),size:m.len(),modified:m.modified().ok()});
+ }
+ let count=jobs.len();
+ if count>=4&&total>=8*1024*1024&&crate::performance::logical_cpus()>=4&&crate::performance::memory().1>=6{
+  copy_two_lanes(jobs)?;
+ }else{copy_jar_batch(&jobs)?;}
+ *files+=count;*bytes+=total;Ok(())
+}
+#[test]
+fn session_jar_limits_and_independence(){
+ let t=tempfile::tempdir().unwrap();let src=t.path().join("mods");let dst=t.path().join("out");
+ fs::create_dir(&src).unwrap();fs::create_dir(&dst).unwrap();
+ let p=src.join("a.jar");fs::write(&p,vec![42u8;262145]).unwrap();
+ let mut files=0;let mut size=SNAPSHOT_MAX-1;
+ assert!(copy_session_mods(&src,&dst,false,&mut files,&mut size).is_err());
+ assert!(!dst.join("a.jar").exists());
+ size=0;copy_session_mods(&src,&dst,false,&mut files,&mut size).unwrap();
+ assert_eq!((files,size),(1,262145));
+ fs::write(dst.join("a.jar"),b"edited").unwrap();
+ assert_eq!(fs::read(&p).unwrap(),vec![42u8;262145]);
+ assert!(copy_session_mods(&src,&dst,false,&mut files,&mut size).is_err());
+}
+
+fn copy_two_lanes(mut jobs:Vec<SessionJar>)->R<()>{
+  jobs.sort_unstable_by_key(|j|std::cmp::Reverse(j.size));
+  let mut lanes=[Vec::new(),Vec::new()];let mut load=[0u64;2];
+  for job in jobs{let i=usize::from(load[1]<load[0]);load[i]+=job.size;lanes[i].push(job);}
+  std::thread::scope(|scope|->R<()>{
+   let worker=scope.spawn(||copy_jar_batch(&lanes[1]));
+   let local=copy_jar_batch(&lanes[0]);
+   worker.join().map_err(|_|invalid("Przerwano kopiowanie modów"))??;
+   local
+  })?;
+ Ok(())
+}
+#[test]
+fn parallel_session_jars_are_exact(){
+ let t=tempfile::tempdir().unwrap();
+ let mut jobs=Vec::new();
+ for i in 1..=6{
+  let src=t.path().join(format!("src{i}.jar"));let dst=t.path().join(format!("dst{i}.jar"));
+  fs::write(&src,vec![i as u8;65537*i]).unwrap();
+  let meta=safe(&src).unwrap();jobs.push(SessionJar{src,dst,size:meta.len(),modified:meta.modified().ok()});
+ }
+ copy_two_lanes(jobs).unwrap();
+ for i in 1..=6{assert_eq!(fs::read(t.path().join(format!("dst{i}.jar"))).unwrap(),vec![i as u8;65537*i]);}
+}
