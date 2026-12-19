@@ -216,7 +216,9 @@ fn copy_ias_local(source:&Path,dest:&Path,files:&mut usize,bytes:&mut u64)->R<()
 }
 #[cfg(test)]
 pub fn clone_parallel(source:&Path,root:&Path)->R<PathBuf>{clone_for_play(source,root,true)}
-pub fn clone_for_play(source:&Path,root:&Path,include_disabled:bool)->R<PathBuf>{
+#[cfg(test)]
+pub fn clone_for_play(source:&Path,root:&Path,include_disabled:bool)->R<PathBuf>{clone_session(source,root,include_disabled,false)}
+pub fn clone_session(source:&Path,root:&Path,include_disabled:bool,light:bool)->R<PathBuf>{
  if !safe(source)?.is_dir(){return Err(invalid("Nieprawidłowa instancja źródłowa"))}
  let source=source.canonicalize()?;
  let root_path=std::path::absolute(root)?;
@@ -227,6 +229,7 @@ pub fn clone_for_play(source:&Path,root:&Path,include_disabled:bool)->R<PathBuf>
  let stage=tempfile::Builder::new().prefix("session-").tempdir_in(&root_path)?;
  let mut files=0;let mut bytes=0;
  for name in ["config","resourcepacks","shaderpacks","options.txt","servers.dat","optionsof.txt","optionsshaders.txt","defaultconfigs"]{
+  if light && matches!(name,"resourcepacks"|"shaderpacks"){continue}
   let src=source.join(name);match fs::symlink_metadata(&src){Ok(_)=>snapshot_copy(&src,&stage.path().join(name),0,&mut files,&mut bytes)?,Err(e) if e.kind()==io::ErrorKind::NotFound=>{},Err(e)=>return Err(e)}
  }
  let mods=source.join("mods");
@@ -254,7 +257,12 @@ pub fn clone_for_play(source:&Path,root:&Path,include_disabled:bool)->R<PathBuf>
  fs::write(stage.path().join("venbu-session.txt"),format!("Independent local session. Files: {files}\\nBytes: {bytes}\\nWorlds, logs and launcher account data are not copied. If IAS is active, its private local store may be present. Never share this folder. No automatic merge or deletion.\\n"))?;
  Ok(stage.keep())
 }
-#[cfg(test)]mod parallel_copy_tests{use super::*;#[test]fn independent_session_preserves_active_files_and_excludes_live_state(){let d=tempfile::tempdir().unwrap();let source=d.path().join("game");fs::create_dir_all(source.join("mods/archived")).unwrap();fs::create_dir_all(source.join("saves/live")).unwrap();fs::create_dir_all(source.join("config")).unwrap();fs::write(source.join("mods/test.jar"),b"mod").unwrap();fs::write(source.join("mods/off.jar.disabled"),b"disabled").unwrap();fs::write(source.join("mods/archived/old.jar"),b"archive").unwrap();fs::write(source.join("config/settings.json"),b"{}").unwrap();fs::write(source.join("options.txt"),b"original").unwrap();fs::write(source.join("saves/live/level.dat"),b"world").unwrap();fs::write(source.join("venbu-game.log"),b"log").unwrap();fs::write(source.join("venbu-game-process.json"),b"pid").unwrap();fs::write(source.join("accounts.json"),b"secret").unwrap();let root=d.path().join("sessions");let lean=clone_for_play(&source,&root,false).unwrap();
+#[cfg(test)]mod parallel_copy_tests{use super::*;#[test]fn independent_session_preserves_active_files_and_excludes_live_state(){let d=tempfile::tempdir().unwrap();let source=d.path().join("game");fs::create_dir_all(source.join("mods/archived")).unwrap();fs::create_dir_all(source.join("saves/live")).unwrap();fs::create_dir_all(source.join("config")).unwrap();fs::write(source.join("mods/test.jar"),b"mod").unwrap();fs::write(source.join("mods/off.jar.disabled"),b"disabled").unwrap();fs::write(source.join("mods/archived/old.jar"),b"archive").unwrap();fs::write(source.join("config/settings.json"),b"{}").unwrap();fs::write(source.join("options.txt"),b"original").unwrap();fs::write(source.join("saves/live/level.dat"),b"world").unwrap();fs::write(source.join("venbu-game.log"),b"log").unwrap();fs::write(source.join("venbu-game-process.json"),b"pid").unwrap();fs::write(source.join("accounts.json"),b"secret").unwrap();let root=d.path().join("sessions");fs::create_dir_all(source.join("shaderpacks")).unwrap();
+ fs::write(source.join("shaderpacks/test.zip"),b"pack").unwrap();
+ let light=clone_session(&source,&root,false,true).unwrap();
+ assert!(!light.join("shaderpacks").exists());
+ let lean=clone_for_play(&source,&root,false).unwrap();
+ assert!(lean.join("shaderpacks/test.zip").is_file());
  assert!(lean.join("mods/test.jar").is_file());
  assert!(!lean.join("mods/off.jar.disabled").exists());
  assert!(source.join("mods/off.jar.disabled").is_file());
