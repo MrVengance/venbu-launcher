@@ -195,7 +195,7 @@ fn copy_ias_local(source:&Path,dest:&Path,files:&mut usize,bytes:&mut u64)->R<()
  let root=source.join(IAS_STORE);
  if !exists_checked(&root)?{return Ok(())}
  // Only the documented storage for an active IAS mod in the selected instance.
- let active=crate::mod_library::scan(source).map_err(|_|invalid("Nie można sprawdzić aktywnego moda IAS"))?.iter().any(|m|m.enabled&&m.ids.contains("ias")&&m.error.is_none());
+ let active=crate::mod_library::scan_active_root(source).map_err(|_|invalid("Nie można sprawdzić aktywnego moda IAS"))?.iter().any(|m|m.enabled&&m.ids.contains("ias")&&m.error.is_none());
  if !active{return Ok(())}
  if !safe(&root)?.is_dir(){return Err(invalid("Nieprawidłowy katalog IAS"))}
  let hidden=root.join(".hidden");if !exists_checked(&hidden)?{return Ok(())}
