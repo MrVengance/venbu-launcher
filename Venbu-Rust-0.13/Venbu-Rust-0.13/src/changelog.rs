@@ -4,6 +4,7 @@ pub const CURRENT:&str=env!("CARGO_PKG_VERSION");
 struct Release{version:&'static str,title:(&'static str,&'static str),notes:&'static [(&'static str,&'static str)]}
 const RELEASES:&[Release]=&[
  Release{version:"3.3.4",title:("Venbu 3.3.4 — zasoby gry i biblioteka modów","Venbu 3.3.4 — game assets and mod library"),notes:&[
+ ("Szybszy odczyt katalogu wersji i mniej kopiowania metadanych podczas sprawdzania modów. Kontrola Core pomija wyłączone archiwa.","Buffered version catalog reads and less metadata copying during mod checks. Core checks skip disabled archives."),
  ("Równoległy odczyt metadanych dużych zestawów zasobów. Podczas gry launcher ogranicza liczbę wątków skanowania.","Large asset sets use parallel metadata reads with fewer scan threads while playing."),
  ("Gdy lista modów się nie zmienia, launcher zachowuje gotowy widok i grupy modów.","The mod library retains its view and groups when the files have not changed.")]},
  Release{version:"3.3.3",title:("Venbu 3.3.3 — szybsza kopia GRAJ+","Venbu 3.3.3 — faster PLAY+ copies"),notes:&[
