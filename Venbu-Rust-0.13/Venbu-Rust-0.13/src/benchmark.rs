@@ -143,3 +143,13 @@ fn preparation_ms(path:&Path)->Option<u64>{
  let fourth=lines.next()?.ok()?;let n=fourth.strip_prefix("VENBU_PREPARATION_MS ")?.parse::<u64>().ok()?;(n<=3_600_000).then_some(n)
 }
 #[cfg(test)]mod startup_tests{use super::*;#[test]fn only_normal_header_is_accepted(){let d=tempfile::tempdir().unwrap();let p=d.path().join("log");let h="VENBU_CONTEXT 0123456789012345678901234567890123456789\nVENBU_GC G1\nVENBU_STARTUP_SAFE_MODE false\nVENBU_PREPARATION_MS 1234\n";fs::write(&p,h).unwrap();assert_eq!(preparation_ms(&p),Some(1234));fs::write(&p,h.replace("false","true")).unwrap();assert_eq!(preparation_ms(&p),None);fs::write(&p,h.replace("1234","999999999")).unwrap();assert_eq!(preparation_ms(&p),None);}}
+
+pub fn latest_game_sample(path:&Path)->Option<(f64,f64)>{
+ let meta=crate::mod_library::plain(path).ok()?;
+ if !meta.is_file(){return None}
+ let mut file=fs::File::open(path).ok()?;
+ file.seek(SeekFrom::Start(meta.len().saturating_sub(65536))).ok()?;
+ let mut bytes=Vec::new();file.take(65536).read_to_end(&mut bytes).ok()?;
+ let data=String::from_utf8_lossy(&bytes);
+ data.lines().rev().find_map(sample).map(|s|(s.fps,s.heap))
+}
