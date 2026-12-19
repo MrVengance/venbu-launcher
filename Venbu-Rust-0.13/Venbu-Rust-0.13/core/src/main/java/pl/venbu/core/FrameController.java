@@ -41,7 +41,7 @@ public final class FrameController {
   if(now-window<3_000_000_000L)return level;
 
   int percentile=(int)((count-1)*.95);
-  select(samples,0,count-1,percentile);
+  int partitionEnd=select(samples,0,count-1,percentile);
   fps=1e9*frames/total;
   p95=samples[percentile]/1e6;
   if(detailedMetrics){
@@ -49,10 +49,10 @@ public final class FrameController {
    int lowCount=Math.max(1,(int)Math.ceil(count*.01));
    int low01Count=Math.max(1,(int)Math.ceil(count*.001));
    int lowRank=count-lowCount,low01Rank=count-low01Count;
-   if(lowRank>percentile)select(samples,percentile,count-1,lowRank);
+   if(lowRank>partitionEnd)partitionEnd=select(samples,partitionEnd+1,count-1,lowRank);
    low=tailFps(lowCount);
-   if(low01Rank>lowRank)select(samples,lowRank,count-1,low01Rank);
-   low01=tailFps(low01Count);
+   if(low01Rank>partitionEnd)select(samples,partitionEnd+1,count-1,low01Rank);
+   low01=lowCount==low01Count?low:tailFps(low01Count);
   }
   windowFrames=frames;windowNanos=total;retainedSamples=count;completedWindows++;
   windowStutters=stutters;maxFrameMs=maxFrame/1e6;
@@ -74,10 +74,10 @@ public final class FrameController {
 
  // Three-way partition handles identical frame times efficiently.
  // The iteration cap prevents pathological distributions from causing quadratic work.
- private static void select(long[] a,int lo,int hi,int k){
+ private static int select(long[] a,int lo,int hi,int k){
   int remaining=24;
   while(lo<hi){
-   if(remaining--==0){Arrays.sort(a,lo,hi+1);return;}
+   if(remaining--==0){Arrays.sort(a,lo,hi+1);return k;}
    long pivot=a[lo+((hi-lo)>>>1)];
    int lt=lo,i=lo,gt=hi;
    while(i<=gt){
@@ -88,8 +88,9 @@ public final class FrameController {
    }
    if(k<lt)hi=lt-1;
    else if(k>gt)lo=gt+1;
-   else return;
+   else return gt;
   }
+  return k;
  }
 
  private double tailFps(int n){
