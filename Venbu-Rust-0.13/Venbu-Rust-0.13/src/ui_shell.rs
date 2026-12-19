@@ -157,7 +157,13 @@ pub fn page_range(ui:&mut egui::Ui,page:&mut usize,len:usize,per:usize)->(usize,
 }
 pub fn status(app:&mut App,ctx:&egui::Context){
  egui::TopBottomPanel::bottom("status").frame(egui::Frame::new().fill(ctx.style().visuals.window_fill).inner_margin(10)).show(ctx,|ui|{ui.horizontal(|ui|{
- let busy=app.work.is_some()||app.rx.is_some()||app.mod_scan.is_some()||app.update_check_rx.is_some()||app.catalog_rx.is_some()||app.update_busy;if busy{ui.spinner();}else{let (r,_)=ui.allocate_exact_size(egui::vec2(10.,10.),egui::Sense::hover());ui.painter().circle_filled(r.center(),3.,if app.status.is_empty(){GREEN}else{MUTED});}ui.label(egui::RichText::new(if busy{tr("W TOKU")}else{tr("STATUS")}).size(11.).strong().color(if busy{crate::theme::accent(ctx)}else{MUTED}));
+ let busy=app.work.is_some()||app.rx.is_some()||app.mod_scan.is_some()||app.update_check_rx.is_some()||app.catalog_rx.is_some()||app.update_busy;if busy{ui.spinner();
+ if let Some(start)=app.launch_clock.filter(|_|app.sessions.preparing()){
+  let secs=start.elapsed().as_secs();
+  ui.label(egui::RichText::new(format!("{:02}:{:02}",secs/60,secs%60)).monospace().strong().color(crate::theme::accent(ctx)));
+  ctx.request_repaint_after(std::time::Duration::from_secs(1));
+ }
+}else{let (r,_)=ui.allocate_exact_size(egui::vec2(10.,10.),egui::Sense::hover());ui.painter().circle_filled(r.center(),3.,if app.status.is_empty(){GREEN}else{MUTED});}ui.label(egui::RichText::new(if busy{tr("W TOKU")}else{tr("STATUS")}).size(11.).strong().color(if busy{crate::theme::accent(ctx)}else{MUTED}));
  if let Some((done,total))=app.status.strip_prefix("VENBU_ASSETS ").and_then(|s|s.split_once('/')).and_then(|(a,b)|Some((a.parse::<u64>().ok()?,b.parse::<u64>().ok()?))){if total>0{ui.add(egui::ProgressBar::new((done.min(total) as f32/total as f32).clamp(0.,1.)).desired_width(ui.available_width().min(200.)).show_percentage());ui.label(format!("{} / {total} · {}",done.min(total),tr("Zasoby gry")));}}else{
  let summary=if app.status.is_empty(){tr("Gotowy").to_owned()}else{tr(app.status.lines().next().unwrap_or("")).chars().take(160).collect()};
  if !app.status.is_empty()&&ui.small_button(tr("Szczegóły")).clicked(){app.status_open=true;}
