@@ -11,17 +11,25 @@ public final class ChunkUploadBudget {
  private long deadline;
  private ChunkUploadBudget(){}
  public static void arm(int target,double p95){arm(target,p95,false);}
- public static void arm(int target,double p95,boolean cpuPressure){var b=LOCAL.get();b.armed=true;b.target=target;b.p95=p95;b.cpuPressure=cpuPressure;}
+ public static void arm(int target,double p95,boolean cpuPressure){var b=LOCAL.get();b.rendered=false;b.armed=true;b.target=target;b.p95=p95;b.cpuPressure=cpuPressure;}
  public static void beginWorldRender(){var b=LOCAL.get();if(b.armed&&!b.active)enter(b.target,b.p95);}
- public static void reset(){var b=LOCAL.get();b.active=b.armed=b.delayed=b.cpuPressure=false;b.target=b.served=b.consecutiveLimited=0;b.p95=0;b.deadline=0;}
- public static void disarm(){var b=LOCAL.get();b.armed=b.active=b.delayed=b.cpuPressure=false;b.served=b.consecutiveLimited=0;b.deadline=0;}
+ public static void reset(){var b=LOCAL.get();b.rendered=b.active=b.armed=b.delayed=b.cpuPressure=false;b.target=b.served=b.consecutiveLimited=0;b.p95=0;b.deadline=0;}
+ // Preserve backlog only after a completed world render in the same trial.
+ public static void finishFrame(){
+  var b=LOCAL.get();
+  if(b.active||!b.rendered)b.consecutiveLimited=0;
+  b.rendered=b.armed=b.active=b.delayed=b.cpuPressure=false;
+  b.served=0;b.deadline=0;
+ }
+ private boolean rendered;
+ public static void disarm(){var b=LOCAL.get();b.rendered=b.armed=b.active=b.delayed=b.cpuPressure=false;b.served=b.consecutiveLimited=0;b.deadline=0;}
  public static void enter(int target,double p95){
   var b=LOCAL.get();b.active=true;b.served=0;b.delayed=false;
   b.deadline=System.nanoTime()+WorkBudget.nanos(target,p95,b.consecutiveLimited,b.cpuPressure);
  }
  public static void exit(){
   var b=LOCAL.get();if(!b.active)return;
-  b.consecutiveLimited=b.delayed?Math.min(64,b.consecutiveLimited+1):0;b.active=false;
+  b.rendered=true;b.consecutiveLimited=b.delayed?Math.min(64,b.consecutiveLimited+1):0;b.active=false;
  }
  public static boolean permits(){
   var b=LOCAL.get();if(!b.active)return true;
