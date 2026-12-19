@@ -5,11 +5,14 @@ struct LoaderMetadata{ids:BTreeSet<String>,mc_rules:Vec<String>,required:BTreeSe
 #[derive(Debug,Clone)]
 pub struct ModFile{pub path:PathBuf,pub name:String,pub enabled:bool,pub ids:BTreeSet<String>,pub loaders:BTreeSet<String>,pub mc_rules:Vec<String>,pub required: BTreeSet<String>,pub error:Option<String>,by_loader:BTreeMap<String,LoaderMetadata>,loader_errors:BTreeMap<String,String>,stamp:Option<(u64,std::time::SystemTime)>}
 pub fn disabled_base(name:&str)->Option<&str>{
- let lower=name.to_ascii_lowercase();
- for suffix in [".disabled",".off",".disable",".inactive"]{if lower.ends_with(suffix){let b=&name[..name.len()-suffix.len()];if b.to_ascii_lowercase().ends_with(".jar"){return Some(b)}}}
+ for suffix in [".disabled",".off",".disable",".inactive"]{
+  if let Some(pos)=name.len().checked_sub(suffix.len()){
+   if name.as_bytes()[pos..].eq_ignore_ascii_case(suffix.as_bytes())&&active_name(&name[..pos]){return Some(&name[..pos])}
+  }
+ }
  None
 }
-pub fn active_name(name:&str)->bool{name.to_ascii_lowercase().ends_with(".jar")}
+pub fn active_name(name:&str)->bool{name.as_bytes().last_chunk::<4>().is_some_and(|ext|ext.eq_ignore_ascii_case(b".jar"))}
 // Reserved pack mod identities and the namespace for downloaded pack dependencies.
 pub fn managed_fps(m:&ModFile)->bool{m.name.to_ascii_lowercase().starts_with("venbu-fps-")||m.ids.iter().any(|id|matches!(id.to_ascii_lowercase().as_str(),"sodium"|"lithium"|"ferritecore"|"ferrite-core"|"immediatelyfast"|"entityculling"|"modernfix"|"badoptimizations"|"moreculling"|"dynamic_fps"|"dynamic-fps"|"enhancedblockentities"|"ebe"|"particle_core"|"particle-core"|"scalablelux"|"noisium"|"threadtweak"|"embeddium"))}
 // Do not modify or relabel third-party launcher code. Identify only known
@@ -70,7 +73,7 @@ fn file_stamp(meta:&fs::Metadata)->Option<(u64,std::time::SystemTime)>{Some((met
 pub fn describe(path:&Path)->R<ModFile>{
  let name=path.file_name().and_then(|n|n.to_str()).ok_or("Nieprawidłowa nazwa moda")?.to_owned();
  let meta=plain(path)?;if !meta.is_file(){return Err("Mod nie jest zwykłym plikiem".into())}let before=file_stamp(&meta);
- let mut z=zip::ZipArchive::new(fs::File::open(path)?)?;
+ let mut z=zip::ZipArchive::new(std::io::BufReader::with_capacity(65536,fs::File::open(path)?))?;
  let mut ids=BTreeSet::new();let mut loaders=BTreeSet::new();let mut mc_rules=Vec::new();let mut required=BTreeSet::new();
  let mut by_loader=BTreeMap::new();let mut loader_errors=BTreeMap::new();
  for (file,loader) in [("fabric.mod.json","fabric"),("quilt.mod.json","quilt"),("META-INF/mods.toml","forge"),("META-INF/neoforge.mods.toml","neoforge")]{
@@ -106,15 +109,17 @@ pub fn is_root_mod(dir:&Path,m:&ModFile)->bool{m.path.parent()==Some(dir.join("m
 // Show unreadable active runtime files even if no Minecraft version can be inferred.
 fn blocking_metadata(m:&ModFile)->bool{m.enabled&&m.error.is_some()&&!m.ids.contains("venbu_core")}
 pub fn unverified_active(rows:&[ModFile])->Vec<String>{rows.iter().filter(|m|blocking_metadata(m)).take(20).map(|m|format!("{}\n  {}",m.name,m.error.as_deref().unwrap_or("Unknown metadata error"))).collect()}
-fn walk(root:&Path,recursive:bool,depth:usize,budget:&mut usize,rows:&mut Vec<ModFile>,previous:&HashMap<&Path,&ModFile>)->R<()>{
+fn walk(root:&Path,recursive:bool,active_only:bool,depth:usize,budget:&mut usize,rows:&mut Vec<ModFile>,previous:&HashMap<&Path,&ModFile>)->R<()>{
  if depth>64{return Err("Przekroczono limit 64 poziomów folderów modów".into())}
  if !plain(root)?.is_dir(){return Err("Nieprawidłowy folder mods".into())}
+ let mut skipped=0usize;
  for e in fs::read_dir(root)?{let e=e?;if *budget==0{return Err("Przekroczono limit 500 000 wpisów w folderze mods".into())}*budget-=1;
   let path=e.path();let name=e.file_name().to_string_lossy().into_owned();
   let meta=match plain(&path){Ok(m)=>m,Err(_)=>continue};
-  if meta.is_dir(){if recursive{walk(&path,true,depth+1,budget,rows,previous)?;}continue}
+  if meta.is_dir(){if recursive{walk(&path,true,active_only,depth+1,budget,rows,previous)?;}continue}
   if !meta.is_file()||(!active_name(&name)&&disabled_base(&name).is_none()){continue}
-  if rows.len()>=10000{return Err("Przekroczono limit 10 000 plików modów".into())}
+  if rows.len()+skipped>=10000{return Err("Przekroczono limit 10 000 plików modów".into())}
+  if active_only&&!active_name(&name){skipped+=1;continue}
   if let Some(old)=previous.get(path.as_path()){
    if old.stamp.is_some()&&old.stamp==file_stamp(&meta)&&old.error.is_none(){rows.push((**old).clone());continue}
   }
@@ -125,14 +130,25 @@ fn scan_impl(dir:&Path,recursive:bool,include_archives:bool,previous:&[ModFile])
  let root=dir.join("mods");
  let previous:HashMap<&Path,&ModFile>=previous.iter().map(|m|(m.path.as_path(),m)).collect();
  let mut rows=Vec::new();let mut budget=500000;
- match fs::symlink_metadata(&root){Ok(_)=>walk(&root,recursive,0,&mut budget,&mut rows,&previous)?,Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},Err(e)=>return Err(e.into())}
+ match fs::symlink_metadata(&root){Ok(_)=>walk(&root,recursive,false,0,&mut budget,&mut rows,&previous)?,Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},Err(e)=>return Err(e.into())}
  if recursive&&include_archives&&dir.is_dir(){
   // Retain visibility of archived version sets after activation; these are not runtime mods.
   for e in fs::read_dir(dir)?{let e=e?;let name=e.file_name().to_string_lossy().into_owned();let p=e.path();
-   if (name.starts_with("venbu-mod-sets-")||name=="venbu-imported-mod-sets")&&plain(&p).is_ok_and(|m|m.is_dir()){walk(&p,true,0,&mut budget,&mut rows,&previous)?;}
+   if (name.starts_with("venbu-mod-sets-")||name=="venbu-imported-mod-sets")&&plain(&p).is_ok_and(|m|m.is_dir()){walk(&p,true,false,0,&mut budget,&mut rows,&previous)?;}
   }
  }
  rows.sort_by_cached_key(|m|(m.path.to_string_lossy().to_ascii_lowercase(),m.path.clone()));Ok(rows)
+}
+pub fn scan_active_root(dir:&Path)->R<Vec<ModFile>>{
+ let root=dir.join("mods");
+ match fs::symlink_metadata(&root){
+  Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(Vec::new()),
+  Err(e)=>return Err(e.into()),Ok(_)=>{}
+ }
+ let mut rows=Vec::new();let mut budget=500000;
+ walk(&root,false,true,0,&mut budget,&mut rows,&HashMap::new())?;
+ rows.sort_by_cached_key(|m|(m.path.to_string_lossy().to_ascii_lowercase(),m.path.clone()));
+ Ok(rows)
 }
 pub fn scan(dir:&Path)->R<Vec<ModFile>>{scan_impl(dir,false,false,&[])}
 // Only reuse successful metadata during the same preparation operation. Changed
@@ -428,10 +444,13 @@ pub fn dependency_report(dir:&Path,mc:&str,loader:&str)->R<String>{
  let raw=scan(dir)?;
  let rows=raw.iter().map(|m|for_loader(m,loader)).collect::<Vec<_>>();
  let mut provided:BTreeSet<String>=rows.iter().filter(|m|m.enabled&&m.error.is_none()&&supports(m,loader)).flat_map(|m|m.ids.iter().cloned()).collect();
- if matches!(loader,"fabric"|"quilt"){let mut bytes=128*1024*1024u64;let mut count=512usize;for m in rows.iter().filter(|m|m.enabled&&m.error.is_none()&&supports(m,loader)){if let Ok(f)=fs::File::open(&m.path){if let Ok(mut z)=zip::ZipArchive::new(f){nested_fabric_ids(&mut z,0,&mut bytes,&mut count,&mut provided);}}}}
+
  for builtin in ["minecraft","java"]{provided.insert(builtin.into());}
  // Only the selected loader is provided by the runtime. Quilt supports Fabric loader metadata.
  for builtin in match loader {"fabric"=>&["fabricloader"][..],"quilt"=>&["quilt_loader","fabricloader"][..],"forge"=>&["forge"][..],"neoforge"=>&["neoforge"][..],_=>&[][..]}{provided.insert((*builtin).into());}
+ let mut missing=rows.iter().filter(|m|m.enabled&&m.error.is_none()&&supports(m,loader))
+  .flat_map(|m|m.required.difference(&provided)).cloned().collect::<BTreeSet<_>>();
+ if !missing.is_empty()&&matches!(loader,"fabric"|"quilt"){let mut bytes=128*1024*1024u64;let mut count=512usize;for m in rows.iter().filter(|m|m.enabled&&m.error.is_none()&&supports(m,loader)){if let Ok(f)=fs::File::open(&m.path){if let Ok(mut z)=zip::ZipArchive::new(std::io::BufReader::with_capacity(65536,f)){let before=provided.len();nested_fabric_ids(&mut z,0,&mut bytes,&mut count,&mut provided);if provided.len()!=before{missing.retain(|id|!provided.contains(id));}if missing.is_empty()||count==0||bytes==0{break}}}}}
  let mut findings=preflight_rows(&raw,mc,loader);
  if loader=="vanilla"&&rows.iter().any(|m|m.enabled&&!managed_component(m)){findings.push("Vanilla nie ładuje zwykłych modów JAR. Wybierz właściwy loader.".into());}
  for m in rows.iter().filter(|m|m.enabled&&m.error.is_none()&&supports(m,loader)){
@@ -509,6 +528,21 @@ pub fn dependency_report(dir:&Path,mc:&str,loader:&str)->R<String>{
 #[cfg(test)]mod fast_scan_tests{
  use super::*;
  fn jar(path:&Path,id:&str){let mut z=zip::ZipWriter::new(fs::File::create(path).unwrap());z.start_file("fabric.mod.json",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(&serde_json::to_vec(&serde_json::json!({"id":id,"version":"1"})).unwrap()).unwrap();z.finish().unwrap();}
+ #[test]fn case_insensitive_extensions(){assert_eq!(disabled_base("żółć.JaR.OFF"),Some("żółć.JaR"));assert_eq!(disabled_base("x.jar.disabled.txt"),None);assert!(!active_name("🟢"));}
+ #[test]fn play_scan_preserves_active_errors_and_excludes_disabled(){
+  let d=tempfile::tempdir().unwrap();let mods=d.path().join("mods");
+  assert!(scan_active_root(d.path()).unwrap().is_empty());
+  fs::create_dir_all(mods.join("archive")).unwrap();
+  jar(&mods.join("a.JAR"),"alpha");jar(&mods.join("archive/old.jar"),"old");
+  jar(&mods.join("off.jar.disabled"),"off");
+  fs::write(mods.join("broken.jar"),b"bad").unwrap();
+  let active=scan_active_root(d.path()).unwrap();
+  let all=scan(d.path()).unwrap();
+  assert_eq!(all.len(),3);assert_eq!(active.len(),2);
+  assert!(active.iter().any(|m|m.ids.contains("alpha")));
+  assert!(active.iter().any(|m|m.error.is_some()));
+  assert_eq!(preflight_rows(&active,"1.21.4","fabric"),preflight_rows(&all,"1.21.4","fabric"));
+ }
  #[test]fn cached_scan_detects_changed_removed_and_added_jars(){
   let d=tempfile::tempdir().unwrap();let mods=d.path().join("mods");fs::create_dir(&mods).unwrap();jar(&mods.join("a.jar"),"a");jar(&mods.join("b.jar"),"b");
   let previous=scan(d.path()).unwrap();
