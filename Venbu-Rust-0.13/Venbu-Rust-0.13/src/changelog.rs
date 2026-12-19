@@ -3,6 +3,9 @@ use super::{App,egui,tr,ui_shell};
 pub const CURRENT:&str=env!("CARGO_PKG_VERSION");
 struct Release{version:&'static str,title:(&'static str,&'static str),notes:&'static [(&'static str,&'static str)]}
 const RELEASES:&[Release]=&[
+ Release{version:"3.3.4",title:("Venbu 3.3.4 — zasoby gry i biblioteka modów","Venbu 3.3.4 — game assets and mod library"),notes:&[
+ ("Równoległy odczyt metadanych dużych zestawów zasobów. Podczas gry launcher ogranicza liczbę wątków skanowania.","Large asset sets use parallel metadata reads with fewer scan threads while playing."),
+ ("Gdy lista modów się nie zmienia, launcher zachowuje gotowy widok i grupy modów.","The mod library retains its view and groups when the files have not changed.")]},
  Release{version:"3.3.3",title:("Venbu 3.3.3 — szybsza kopia GRAJ+","Venbu 3.3.3 — faster PLAY+ copies"),notes:&[
  ("GRAJ+ może kopiować paczki zasobów i shadery na dwóch wątkach. Lekka sesja nadal je pomija.","PLAY+ can copy resource packs and shaders on two threads. Light sessions still skip them."),
  ("Historia startu pokazuje osobno ustawienia, paczki z shaderami, mody i finalizację sesji.","Launch history separates settings, packs and shaders, mods and session finalization.")]},
