@@ -17,13 +17,20 @@ fn read_limited_json(input:impl Read,limit:u64)->R<Value>{
 fn manifest_has_version(v:&Value,mc:&str)->bool{
  v["versions"].as_array().is_some_and(|a|a.iter().any(|e|e["id"].as_str()==Some(mc)&&e["sha1"].as_str().is_some_and(|h|h.len()==40&&h.bytes().all(|b|b.is_ascii_hexdigit()))))
 }
+// Keep only the selected entry while preparing the rest of the game.
+fn selected_version(mut manifest:Value,mc:&str)->R<Value>{
+ let entry=manifest["versions"].as_array_mut()
+  .and_then(|versions|versions.iter_mut().find(|row|row["id"]==mc))
+  .ok_or("Version missing")?;
+ Ok(entry.take())
+}
 fn launch_manifest(c:&reqwest::blocking::Client,root:&Path,mc:&str)->R<Value>{
  let dir=root.join("metadata");fs::create_dir_all(&dir)?;
  if !plain_meta(&dir)?.is_dir(){return Err("Invalid metadata directory".into())}
  let path=dir.join("version-manifest-v2.json");
  if let Ok(meta)=plain_meta(&path){
   if meta.is_file()&&meta.len()<=MANIFEST_LIMIT&&meta.modified().ok().and_then(|t|t.elapsed().ok()).is_some_and(|age|age<std::time::Duration::from_secs(900)){
-   if let Ok(file)=fs::File::open(&path){if let Ok(v)=read_limited_json(file,MANIFEST_LIMIT){if manifest_has_version(&v,mc){return Ok(v)}}}
+   if let Ok(file)=fs::File::open(&path){if let Ok(v)=read_limited_json(file,MANIFEST_LIMIT){if manifest_has_version(&v,mc){return selected_version(v,mc)}}}
   }
  }
  let mut bytes=Vec::new();c.get("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json").send()?.error_for_status()?.take(MANIFEST_LIMIT+1).read_to_end(&mut bytes)?;
@@ -34,7 +41,7 @@ fn launch_manifest(c:&reqwest::blocking::Client,root:&Path,mc:&str)->R<Value>{
  let mut tmp=tempfile::NamedTempFile::new_in(&dir)?;tmp.write_all(&bytes)?;tmp.as_file().sync_all()?;
  if fs::symlink_metadata(&path).is_ok()&&!plain_meta(&path)?.is_file(){return Err("Invalid manifest cache".into())}
  tmp.persist(&path)?;
- Ok(v)
+ selected_version(v,mc)
 }
 fn s(v:&Value)->R<&str>{v.as_str().ok_or_else(||"Missing metadata field".into())}
 fn replace_verified(tmp:&Path,dest:&Path)->R<()>{
@@ -755,7 +762,7 @@ fn launch_natives(root:&Path,dir:&Path,mc:&str,parallel:bool)->R<PathBuf>{
 pub fn launch(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,profile:usize,apply_profile:bool,requested_core:crate::performance::CoreSettings,a:Option<&Account>,mc:&str,use_fabric:bool,use_quilt:bool,forge:bool,neo:bool,progress:impl FnMut(&str))->R<Option<std::sync::mpsc::Receiver<crate::guardian::GameExit>>> {launch_with_server(root,dir,ram,smart_ram,zgc,profile,apply_profile,requested_core,a,mc,use_fabric,use_quilt,forge,neo,0,0,None,progress)}
 pub fn launch_with_server(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,profile:usize,apply_profile:bool,requested_core:crate::performance::CoreSettings,a:Option<&Account>,mc:&str,use_fabric:bool,use_quilt:bool,forge:bool,neo:bool,active_sessions:usize,background_fps:u32,server:Option<&str>,mut progress:impl FnMut(&str))->R<Option<std::sync::mpsc::Receiver<crate::guardian::GameExit>>> {let parallel_copy=active_sessions>0;let preparation_started=std::time::Instant::now();if [use_fabric,use_quilt,forge,neo].into_iter().filter(|v|*v).count()>1{return Err("Wybierz tylko jeden modloader".into())}safe_component(mc)?;let mut core=crate::performance::CoreSettings::managed();let recovery_mode=requested_core.safe_mode;core.safe_mode=recovery_mode;core.target_fps=crate::performance::normalize_target(requested_core.target_fps);let core_available=crate::performance::core_supported(mc,use_fabric);if !core_available{core.safe_mode=true;}if a.is_some_and(Account::expired){return Err("Sesja Minecraft wygasła; zaloguj się ponownie".into())}progress("Katalog wersji i metadane");let c=client()?;if let Some(account)=a{let response=auth_status(c.get("https://api.minecraftservices.com/minecraft/profile").bearer_auth(&account.token).send()?,"Minecraft Java profile")?;let profile:Value=response.json()?;if profile["id"].as_str()!=Some(account.uuid.as_str()){return Err("Minecraft session no longer matches the selected profile. Sign in again.".into())}}fs::create_dir_all(root)?;fs::create_dir_all(dir)?;
  crate::guardian::preflight(root,dir,a.is_some())?;crate::guardian::ensure_game_stopped(dir)?;
- let manifest=launch_manifest(&c,root,mc)?;let entry=manifest["versions"].as_array().and_then(|a|a.iter().find(|v|v["id"]==mc)).ok_or("Version missing")?;let metadata_hash=s(&entry["sha1"])?;if metadata_hash.len()!=40||!metadata_hash.bytes().all(|b|b.is_ascii_hexdigit()){return Err("Invalid version metadata hash".into())}let metadata_file=root.join("metadata").join(format!("{metadata_hash}.json"));download(&c,s(&entry["url"])?,&metadata_file,metadata_hash)?;let meta:Value=serde_json::from_slice(&fs::read(&metadata_file)?)?;let major=meta["javaVersion"]["majorVersion"].as_u64().unwrap_or(8);progress("Sprawdzanie Java");let runtime=java(&c,root,major)?;progress("Przygotowanie modloadera");let fabric=if forge||neo { install_forge(&c,root,mc,&runtime,neo,&meta)? }else if use_quilt {let mut url=reqwest::Url::parse("https://meta.quiltmc.org/v3/versions/loader/")?;url.path_segments_mut().map_err(|_|"Invalid Quilt URL")?.pop_if_empty().push(mc);let loaders=json(&c,url.as_str())?;let list=loaders.as_array().ok_or("Quilt unavailable")?;let version=list.iter().filter_map(|v|v["loader"]["version"].as_str()).filter(|v|!v.contains("beta")&&!v.contains("alpha")&&!v.contains("rc")).max_by_key(|v|v.split('.').take(3).map(|n|n.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>()).or_else(||list.first().and_then(|v|v["loader"]["version"].as_str())).ok_or("No Quilt loader")?;url.path_segments_mut().map_err(|_|"Invalid Quilt URL")?.push(version).push("profile").push("json");json(&c,url.as_str())?}else if use_fabric {cached_fabric_profile(&c,mc)?}else{serde_json::json!({"libraries":[],"arguments":{"jvm":[],"game":[]},"mainClass":meta["mainClass"]})};// Fail before expensive downloads on a known mod mismatch; repair mode remains read-only.
+ let entry=launch_manifest(&c,root,mc)?;let metadata_hash=s(&entry["sha1"])?;if metadata_hash.len()!=40||!metadata_hash.bytes().all(|b|b.is_ascii_hexdigit()){return Err("Invalid version metadata hash".into())}let metadata_file=root.join("metadata").join(format!("{metadata_hash}.json"));let meta:Value=serde_json::from_slice(&launch_json_bytes(&c,s(&entry["url"])?,&metadata_file,metadata_hash)?)?;let major=meta["javaVersion"]["majorVersion"].as_u64().unwrap_or(8);progress("Sprawdzanie Java");let runtime=java(&c,root,major)?;progress("Przygotowanie modloadera");let fabric=if forge||neo { install_forge(&c,root,mc,&runtime,neo,&meta)? }else if use_quilt {let mut url=reqwest::Url::parse("https://meta.quiltmc.org/v3/versions/loader/")?;url.path_segments_mut().map_err(|_|"Invalid Quilt URL")?.pop_if_empty().push(mc);let loaders=json(&c,url.as_str())?;let list=loaders.as_array().ok_or("Quilt unavailable")?;let version=list.iter().filter_map(|v|v["loader"]["version"].as_str()).filter(|v|!v.contains("beta")&&!v.contains("alpha")&&!v.contains("rc")).max_by_key(|v|v.split('.').take(3).map(|n|n.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>()).or_else(||list.first().and_then(|v|v["loader"]["version"].as_str())).ok_or("No Quilt loader")?;url.path_segments_mut().map_err(|_|"Invalid Quilt URL")?.push(version).push("profile").push("json");json(&c,url.as_str())?}else if use_fabric {cached_fabric_profile(&c,mc)?}else{serde_json::json!({"libraries":[],"arguments":{"jvm":[],"game":[]},"mainClass":meta["mainClass"]})};// Fail before expensive downloads on a known mod mismatch; repair mode remains read-only.
  if a.is_some(){
   progress("Sprawdzanie zgodności modów");
   prepare_mod_sets(dir,mc)?;
@@ -780,19 +787,26 @@ pub fn launch_with_server(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,p
  let jar=root.join("versions").join(mc).join(format!("{mc}.jar"));
  let game_url=s(&meta["downloads"]["client"]["url"])?;
  let game_hash=s(&meta["downloads"]["client"]["sha1"])?;
- std::thread::scope(|scope|->R<()>{
-  let game=scope.spawn(||download(&c,game_url,&jar,game_hash).map_err(|e|e.to_string()));
+ let assets=root.join("assets");
+ let index=&meta["assetIndex"];
+ let id=index["id"].as_str().unwrap_or("legacy");
+ safe_component(id)?;
+ let ip=assets.join("indexes").join(format!("{id}.json"));
+ let reuse=a.is_some()&&!recovery_mode;
+ let plan_data=std::thread::scope(|scope|->R<std::sync::Arc<AssetPlan>>{
+  // Use the existing JAR worker, keeping the library worker budget unchanged.
+  let game=scope.spawn(||->Result<_,String>{
+   download(&c,game_url,&jar,game_hash).map_err(|e|e.to_string())?;
+   prepare_asset_index(&c,index,&ip,reuse).map_err(|e|format!("Indeks zasobów: {e}"))
+  });
   let libraries=verify_libraries(&c,&library_jobs,active_sessions);
   let result=game.join().map_err(|_|"Game verification worker stopped")?;
   libraries?;
-  result?;
-  Ok(())
+  Ok(result?)
  })?;
  progress("Weryfikacja bibliotek natywnych");for p in native_jobs{unpack(&p,&natives)?;}
- if !forge&&!neo || fabric["jar"].as_str().unwrap_or(mc)==mc {cp.push(jar);}progress("Weryfikacja i pobieranie zasobów");let assets=root.join("assets");let index=&meta["assetIndex"];let id=index["id"].as_str().unwrap_or("legacy");safe_component(id)?;let ip=assets.join("indexes").join(format!("{id}.json"));let plan_data=if let Some(url)=index["url"].as_str(){
-  download(&c,url,&ip,index["sha1"].as_str().unwrap_or(""))?;
-  parsed_assets(fs::read(ip)?,a.is_some()&&!recovery_mode)?
- }else{parsed_assets(br#"{"objects":{}}"#.to_vec(),false)?};
+ if !forge&&!neo || fabric["jar"].as_str().unwrap_or(mc)==mc {cp.push(jar);}
+ progress("Weryfikacja i pobieranie zasobów");
  let idx=&plan_data.index;
  let jobs=&plan_data.jobs;
  static VERIFIED:std::sync::Mutex<Option<(PathBuf,std::time::Instant,HashMap<String,AssetStamp>)>>=std::sync::Mutex::new(None);
@@ -1552,6 +1566,35 @@ pub fn warm_fabric(mc:String){
  });
 }
 
+// Fast path for normal, already installed indexes. Oversized files use
+// the existing streaming verifier. A hash is never inferred from a timestamp.
+const JSON_FAST_LIMIT:u64=8*1024*1024;
+fn verified_json_cache(path:&Path,hash:&str)->Option<Vec<u8>>{
+ if hash.len()!=40||!hash.bytes().all(|c|c.is_ascii_hexdigit()){return None}
+ let meta=plain_meta(path).ok()?;
+ if !meta.is_file()||meta.len()>JSON_FAST_LIMIT{return None}
+ let mut bytes=Vec::with_capacity(meta.len() as usize+1);
+ fs::File::open(path).ok()?.take(meta.len()+1).read_to_end(&mut bytes).ok()?;
+ if bytes.len() as u64!=meta.len(){return None}
+ if !format!("{:x}",Sha1::digest(&bytes)).eq_ignore_ascii_case(hash){return None}
+ Some(bytes)
+}
+fn launch_json_bytes(c:&reqwest::blocking::Client,url:&str,path:&Path,hash:&str)->R<Vec<u8>>{
+ if let Some(bytes)=verified_json_cache(path,hash){return Ok(bytes)}
+ download(c,url,path,hash)?;
+ if !plain_meta(path)?.is_file(){return Err("Expected a JSON file".into())}
+ let bytes=fs::read(path)?;
+ if !hash.is_empty()&&!format!("{:x}",Sha1::digest(&bytes)).eq_ignore_ascii_case(hash){
+  return Err("JSON changed after download".into())
+ }
+ Ok(bytes)
+}
+fn prepare_asset_index(c:&reqwest::blocking::Client,index:&Value,path:&Path,reuse:bool)->R<std::sync::Arc<AssetPlan>>{
+ if let Some(url)=index["url"].as_str(){
+  let bytes=launch_json_bytes(c,url,path,index["sha1"].as_str().unwrap_or(""))?;
+  parsed_assets(bytes,reuse)
+ }else{parsed_assets(br#"{"objects":{}}"#.to_vec(),false)}
+}
 struct AssetPlan{index:Value,jobs:Vec<(String,Option<u64>)>}
 fn parsed_assets(raw:Vec<u8>,reuse:bool)->R<std::sync::Arc<AssetPlan>>{
  use std::sync::{Arc,Mutex};
@@ -1627,4 +1670,42 @@ fn bounded_manifest_read_batches_io(){
  assert!(reader.calls<256,"unexpected read calls: {}",reader.calls);
  assert!(read_limited_json(payload.as_slice(),limit-1).is_err());
  assert!(read_limited_json(&b"{broken"[..],limit).is_err());
+}
+
+#[test]
+fn cached_launch_json_checks_the_exact_bytes_parsed(){
+ let d=tempfile::tempdir().unwrap();
+ let p=d.path().join("metadata.json");
+ let original=br#"{"v":1}"#;
+ let hash=format!("{:x}",Sha1::digest(original));
+ fs::write(&p,original).unwrap();
+ assert_eq!(verified_json_cache(&p,&hash.to_uppercase()).unwrap(),original);
+ assert!(verified_json_cache(&p,"").is_none());
+ assert!(verified_json_cache(&p,"invalid").is_none());
+ fs::write(&p,br#"{"v":2}"#).unwrap();
+ assert!(verified_json_cache(&p,&hash).is_none());
+ fs::remove_file(&p).unwrap();
+ assert!(verified_json_cache(&p,&hash).is_none());
+}
+#[test]
+fn cached_asset_plan_works_without_a_request(){
+ let d=tempfile::tempdir().unwrap();let path=d.path().join("index.json");
+ let raw=br#"{"objects":{"a":{"hash":"0123456789012345678901234567890123456789","size":12}}}"#;
+ fs::write(&path,raw).unwrap();
+ let index=serde_json::json!({"url":"invalid-url","sha1":format!("{:x}",Sha1::digest(raw))});
+ let c=client().unwrap();
+ let plan=prepare_asset_index(&c,&index,&path,false).unwrap();
+ assert_eq!(plan.jobs.len(),1);
+ assert_eq!(plan.jobs[0].1,Some(12));
+ assert!(prepare_asset_index(&c,&Value::Null,&path,false).unwrap().jobs.is_empty());
+}
+#[test]
+fn cached_manifest_returns_only_selected_entry(){
+ let d=tempfile::tempdir().unwrap();
+ let dir=d.path().join("metadata");fs::create_dir(&dir).unwrap();
+ let wanted=serde_json::json!({"id":"1.21.4","type":"release","sha1":"0123456789012345678901234567890123456789","url":"https://example.invalid"});
+ let data=serde_json::json!({"versions":[{"id":"other"},wanted.clone()]});
+ fs::write(dir.join("version-manifest-v2.json"),serde_json::to_vec(&data).unwrap()).unwrap();
+ assert_eq!(launch_manifest(&client().unwrap(),d.path(),"1.21.4").unwrap(),wanted);
+ assert!(selected_version(data,"absent").is_err());
 }
