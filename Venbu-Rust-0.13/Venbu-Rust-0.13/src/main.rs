@@ -358,7 +358,7 @@ if let Some(rx)=&self.rx {match rx.try_recv(){
  ui_shell::status(self,ctx);
  ui_shell::sidebar(self,ctx);
  egui::CentralPanel::default().frame(egui::Frame::new().fill(ctx.style().visuals.panel_fill).inner_margin(18)).show(ctx,|ui|{
-  if matches!(self.tab,2|3|4){egui::ScrollArea::vertical().id_salt(("venbu-page",self.tab)).auto_shrink([false,false]).show(ui,|ui|self.render_page(ui,ctx,focused,poll));}else{self.render_page(ui,ctx,focused,poll);}
+  if matches!(self.tab,2|3|4)||(self.tab==0&&self.dashboard.page!=3){egui::ScrollArea::vertical().id_salt(("venbu-page",self.tab)).auto_shrink([false,false]).show(ui,|ui|self.render_page(ui,ctx,focused,poll));}else{self.render_page(ui,ctx,focused,poll);}
  });if self.cfg.onboarding_done{changelog::show(self,ctx);notification::show(self,ctx);}else{onboarding::show(self,ctx);}}}
 impl App{
  pub(crate) fn render_page(&mut self,ui:&mut egui::Ui,ctx:&egui::Context,focused:bool,poll:std::time::Duration){
@@ -443,23 +443,54 @@ impl App{
  match self.settings_page{0=>{
  ui_shell::panel(ui,|ui|{ui.horizontal_wrapped(|ui|{ui.label(tr("Skala interfejsu"));let response=ui.add(egui::Slider::new(&mut self.cfg.ui_zoom,0.85..=1.30).step_by(0.05));if response.changed(){ctx.request_repaint();}if response.drag_stopped()||response.changed()&&!response.dragged(){self.save();}});let before=self.cfg.remember_accounts;ui.add_enabled(self.work.is_none(),egui::Checkbox::new(&mut self.cfg.remember_accounts,tr("Bezpiecznie zapamiętuj konta dla tego użytkownika Windows")));if before!=self.cfg.remember_accounts{self.save();if self.settings_error.is_none(){self.persist_accounts();}}ui.label(tr("Zapamiętane konto jest odnawiane automatycznie, chyba że Microsoft wymaga ponownego logowania."));let before=self.cfg.isolate_versions;ui.checkbox(&mut self.cfg.isolate_versions,tr("Oddzielne instancje według wersji i modloadera"));if before!=self.cfg.isolate_versions{if self.cfg.isolate_versions{self.cfg.selected_folder=None;}self.reset_mods();self.save();}});ui.add_space(12.);
  ui_shell::panel(ui,|ui|{ui.horizontal_wrapped(|ui|{ui.label(egui::RichText::new(tr("Język")).size(18.).strong());let before=self.cfg.language;egui::ComboBox::from_id_salt("interface-language").width(200.).selected_text(self.cfg.language.name()).show_ui(ui,|ui|{for language in i18n::Language::ALL{ui.selectable_value(&mut self.cfg.language,language,language.name());}});if before!=self.cfg.language{i18n::set(self.cfg.language);self.save();ctx.request_repaint();}});});ui.add_space(8.);
- ui_shell::panel(ui,|ui|{ui.heading(tr("Zachowanie launchera"));ui.add_enabled_ui(self.sessions.active()==0&&self.work.is_none(),|ui|{let a=ui.checkbox(&mut self.cfg.close,tr("Zamknij Venbu po uruchomieniu")).changed();let b=ui.checkbox(&mut self.cfg.reopen_after_game,tr("Otwórz launcher po zamknięciu gry")).changed();if a||b{self.save();}});ui.label(tr("Gdy obie opcje są włączone, okno Venbu znika podczas gry i wraca dopiero po zamknięciu wszystkich sesji."));ui.small(tr("Ponowne otwarcie skrótu przywraca to samo okno. Dodatkowe sesje mają osobne kopie modów i ustawień, bez aktywnych światów."));});
+ ui_shell::panel(ui,|ui|{ui.heading(tr("Zachowanie launchera"));ui.add_enabled_ui(self.sessions.active()==0&&self.work.is_none(),|ui|{let a=ui_shell::toggle(ui,tr("Zamknij Venbu po uruchomieniu"),&mut self.cfg.close);let b=ui_shell::toggle(ui,tr("Otwórz launcher po zamknięciu gry"),&mut self.cfg.reopen_after_game);if a||b{self.save();}});ui.label(tr("Gdy obie opcje są włączone, okno Venbu znika podczas gry i wraca dopiero po zamknięciu wszystkich sesji."));ui.small(tr("Ponowne otwarcie skrótu przywraca to samo okno. Dodatkowe sesje mają osobne kopie modów i ustawień, bez aktywnych światów."));});
  },1=>{
-  ui_shell::panel(ui,|ui|{
-   ui.heading(tr("Pamięć RAM"));
-   let mut changed=ui.checkbox(&mut self.cfg.smart_ram,tr("Automatycznie dobieraj RAM")).changed();
-   let pl=self.cfg.language==crate::i18n::Language::Pl;
-   ui.horizontal_wrapped(|ui|{
-    ui.label(if pl{"FPS w tle · Fabric / Venbu Core"}else{"Background FPS · Fabric / Venbu Core"});
-    for (n,title) in [(0,if pl{"Wył."}else{"Off"}),(15,"15"),(30,"30"),(60,"60")]{
-     changed|=ui.selectable_value(&mut self.cfg.background_fps,n,title).changed();
-    }
+  let pl=self.cfg.language==crate::i18n::Language::Pl;
+  let mut changed=ui_shell::profiles(ui,&mut self.cfg.profile);
+  ui.add_space(16.);
+  let (total,available)=performance::memory();
+  let active=self.sessions.active();
+  let limit=performance::session_limit(total,available,self.cfg.ram,self.cfg.smart_ram,active);
+  let cap=performance::plan(total,available,0,Some(limit),false).ram;
+  let width=ui.available_width();
+  let mut help=if pl{"Smart RAM uwzględnia dostępne zasoby i liczbę uruchomionych sesji. Limit sterty nie obejmuje całej pamięci procesu gry."}else{"Smart RAM accounts for free memory and active sessions. Heap limits exclude other process memory."};
+  ui.horizontal_top(|ui|{
+   ui.vertical(|ui|{
+    ui.set_width((width*0.62-12.).max(180.));
+    ui.heading(tr("Pamięć RAM"));
+    changed|=ui_shell::toggle(ui,tr("Automatycznie dobieraj RAM"),&mut self.cfg.smart_ram);
+    ui.horizontal_wrapped(|ui|{
+     ui.label(tr("Maksymalna sterta JVM (GB)"));ui.spacing_mut().slider_width=(width*0.22).clamp(90.,280.);
+     let r=ui.add(egui::Slider::new(&mut self.cfg.ram,2..=16));
+     changed|=r.drag_stopped()||r.changed()&&!r.dragged();
+    });
+    ui.add_space(12.);ui.separator();ui.add_space(8.);
+    ui.heading(if pl{"Sesje i wydajność"}else{"Sessions and performance"});
+    let fps=ui.horizontal_wrapped(|ui|{
+     ui.label(if pl{"FPS w tle · Fabric"}else{"Background FPS · Fabric"});
+     for (n,title) in [(0,if pl{"Wył."}else{"Off"}),(15,"15"),(30,"30"),(60,"60")]{
+      changed|=ui.selectable_value(&mut self.cfg.background_fps,n,title).changed();
+     }
+    });
+    if fps.response.contains_pointer(){help=if pl{"Limit działa po utracie fokusu w świecie gry z obsługiwanym Venbu Core. Po powrocie do okna limit znika."}else{"Supported Venbu Core sessions apply this cap in an unfocused world. Focus the window to release it."};}
+    ui.scope(|ui|{
+     changed|=ui_shell::toggle(ui,if pl{"GRAJ+ · kopiuj wyłączone mody"}else{"PLAY+ · copy disabled mods"},&mut self.cfg.copy_disabled);
+     if ui.rect_contains_pointer(ui.min_rect()){help=if pl{"Wyłącz tę opcję, aby pomijać nieaktywne mody przy tworzeniu dodatkowej sesji. Oryginały pozostaną na dysku."}else{"Skip inactive mods when preparing a second session. The original files stay on disk."};}
+    });
+    ui.small(if pl{"Zmiany dotyczą kolejnego uruchomienia."}else{"Changes apply on the next launch."});
    });
-   changed|=ui.checkbox(&mut self.cfg.copy_disabled,if pl{"GRAJ+ · kopiuj również wyłączone mody"}else{"PLAY+ · also copy disabled mods"}).changed();
-   ui.label(if pl{"Zmiany dotyczą kolejnego uruchomienia."}else{"Changes apply on the next launch."});
-   ui.label(tr("Maksymalna sterta JVM (GB)"));centered_control(ui,|ui|{ui.spacing_mut().slider_width=250.;let response=ui.add(egui::Slider::new(&mut self.cfg.ram,2..=16));changed|=response.drag_stopped()||response.changed()&&!response.dragged();});
-   if changed{self.save();}
+   ui.vertical(|ui|{
+    ui.set_width((width*0.38-10.).max(115.));
+    ui_shell::panel(ui,|ui|{
+     ui.label(egui::RichText::new(format!("RAM   {cap} / {total} GiB")).strong());
+     ui.add(egui::ProgressBar::new((cap as f32/total.max(1) as f32).min(1.)).fill(crate::theme::accent(ctx)).desired_width(ui.available_width()));
+     ui.small(format!("{}: {available} GiB",if pl{"Dostępne"}else{"Available"}));
+    });
+    ui.add_space(10.);
+    ui_shell::panel(ui,|ui|{ui.label(egui::RichText::new(if pl{"Jak to działa?"}else{"How it works"}).strong());ui.label(help);});
+   });
   });
+  if changed{self.save();}
   ui.add_space(12.);performance_ui::show(self,ui,ctx);
  },2=>{portable_profile::show(self,ui,ctx);ui.add_space(8.);sync_bundle::show(self,ui,ctx);},_=>{packs::show(self,ui,ctx);}}
  },3=>{
