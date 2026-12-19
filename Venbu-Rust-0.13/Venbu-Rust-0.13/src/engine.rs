@@ -5,7 +5,21 @@ pub(crate) fn file_hash(p:&Path)->R<String>{let mut buf=[0u8;65536];file_hash_bu
 fn file_hash_buffer(p:&Path,buf:&mut [u8])->R<String>{if buf.is_empty(){return Err("Empty hash buffer".into())}if !plain_meta(p)?.is_file(){return Err("Hash requires a regular file".into())}let mut f=fs::File::open(p)?;let mut h=Sha1::new();loop{let n=f.read(buf)?;if n==0{break}h.update(&buf[..n]);}Ok(format!("{:x}",h.finalize()))}
 type R<T> = Result<T,Box<dyn std::error::Error>>;
 pub fn versions()->R<Vec<(String,String)>> {let c=client()?;let m=json(&c,"https://piston-meta.mojang.com/mc/game/version_manifest_v2.json")?;Ok(m["versions"].as_array().ok_or("Missing versions")?.iter().filter_map(|v|Some((v["id"].as_str()?.to_owned(),v["type"].as_str()?.to_owned()))).collect())}
-fn client()->R<reqwest::blocking::Client>{Ok(reqwest::blocking::Client::builder().user_agent(concat!("VenbuLauncher/",env!("CARGO_PKG_VERSION"))).connect_timeout(std::time::Duration::from_secs(15)).timeout(std::time::Duration::from_secs(180)).build()?)}
+fn client()->R<reqwest::blocking::Client>{
+ // Share transport and idle connections only. Tokens remain on individual
+ // requests. OAuth uses its own client with separate redirect rules.
+ static POOL:std::sync::Mutex<Option<reqwest::blocking::Client>>=std::sync::Mutex::new(None);
+ let mut pool=POOL.lock().unwrap_or_else(|e|e.into_inner());
+ if let Some(client)=pool.as_ref(){return Ok(client.clone())}
+ let client=reqwest::blocking::Client::builder()
+  .user_agent(concat!("VenbuLauncher/",env!("CARGO_PKG_VERSION")))
+  .connect_timeout(std::time::Duration::from_secs(15))
+  .timeout(std::time::Duration::from_secs(180))
+  .pool_idle_timeout(std::time::Duration::from_secs(60))
+  .pool_max_idle_per_host(4).build()?;
+ *pool=Some(client.clone());
+ Ok(client)
+}
 fn json(c:&reqwest::blocking::Client,url:&str)->R<Value>{Ok(c.get(url).send()?.error_for_status()?.json()?)}
 const MANIFEST_LIMIT:u64=8*1024*1024;
 fn read_limited_json(input:impl Read,limit:u64)->R<Value>{
@@ -1363,7 +1377,7 @@ fn thumbnail(c:&reqwest::blocking::Client,url:&str)->R<Vec<u8>>{
 }
 #[cfg(not(windows))]fn atomic_replace(src:&Path,dst:&Path)->R<()>{fs::rename(src,dst)?;Ok(())}
 
-#[cfg(test)]mod interrupted_download_tests{use super::*;#[test]fn corrupt_transfer_preserves_existing_file(){let d=tempfile::tempdir().unwrap();let target=d.path().join("game.jar");fs::write(&target,b"old").unwrap();let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let addr=listener.local_addr().unwrap();listener.set_nonblocking(true).unwrap();let server=std::thread::spawn(move||{use std::io::{BufRead,Write};let deadline=std::time::Instant::now()+std::time::Duration::from_secs(8);let mut served=0;while served<3&&std::time::Instant::now()<deadline{match listener.accept(){Ok((mut socket,_))=>{socket.set_read_timeout(Some(std::time::Duration::from_secs(1))).unwrap();let mut reader=std::io::BufReader::new(&mut socket);loop{let mut line=String::new();if reader.read_line(&mut line).unwrap_or(0)==0||line=="\r\n"{break}}let _=socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nbad");served+=1;},Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>std::thread::sleep(std::time::Duration::from_millis(10)),Err(_)=>break}}served});let client=reqwest::blocking::Client::builder().no_proxy().timeout(std::time::Duration::from_secs(3)).build().unwrap();let expected=format!("{:x}",Sha1::digest(b"good"));let result=download(&client,&format!("http://{addr}/game.jar"),&target,&expected);assert_eq!(server.join().unwrap(),3);assert!(result.is_err());assert_eq!(fs::read(&target).unwrap(),b"old");assert_eq!(fs::read_dir(d.path()).unwrap().count(),1);}}
+#[cfg(test)]mod interrupted_download_tests{use super::*;#[test]fn corrupt_transfer_preserves_existing_file(){let d=tempfile::tempdir().unwrap();let target=d.path().join("game.jar");fs::write(&target,b"old").unwrap();let client=reqwest::blocking::Client::builder().no_proxy().timeout(std::time::Duration::from_secs(3)).build().unwrap();let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let addr=listener.local_addr().unwrap();listener.set_nonblocking(true).unwrap();let server=std::thread::spawn(move||{use std::io::{BufRead,Write};let deadline=std::time::Instant::now()+std::time::Duration::from_secs(20);let mut served=0;while served<3&&std::time::Instant::now()<deadline{match listener.accept(){Ok((mut socket,_))=>{socket.set_nonblocking(false).unwrap();socket.set_read_timeout(Some(std::time::Duration::from_secs(1))).unwrap();let mut reader=std::io::BufReader::new(&mut socket);loop{let mut line=String::new();if reader.read_line(&mut line).unwrap_or(0)==0||line=="\r\n"{break}}socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nbad").unwrap();served+=1;},Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>std::thread::sleep(std::time::Duration::from_millis(10)),Err(_)=>break}}served});let expected=format!("{:x}",Sha1::digest(b"good"));let result=download(&client,&format!("http://{addr}/game.jar"),&target,&expected);assert_eq!(server.join().unwrap(),3,"download result: {result:?}");assert!(result.is_err());assert_eq!(fs::read(&target).unwrap(),b"old");assert_eq!(fs::read_dir(d.path()).unwrap().count(),1);}}
 
 #[cfg(test)]mod fps_pack_tests{use super::*;#[test]fn mandatory_pack_cache_changes_when_managed_file_changes(){let d=tempfile::tempdir().unwrap();let mods=d.path().join("mods");fs::create_dir(&mods).unwrap();let empty=fps_fingerprint(d.path(),"1.21.4","fabric").unwrap();let p=mods.join("venbu-fps-test.jar");fs::write(&p,b"first").unwrap();let added=fps_fingerprint(d.path(),"1.21.4","fabric").unwrap();assert_ne!(empty,added);fs::write(&p,b"other").unwrap();assert_ne!(added,fps_fingerprint(d.path(),"1.21.4","fabric").unwrap());fs::remove_file(p).unwrap();assert_eq!(empty,fps_fingerprint(d.path(),"1.21.4","fabric").unwrap());assert_ne!(empty,fps_fingerprint(d.path(),"1.21.3","fabric").unwrap());}}
 
