@@ -59,7 +59,7 @@ pub fn monitor(mut child:Child,dir:PathBuf,mut cap:Option<CapFile>)->std::sync::
  let item=Live{cap:cap.as_ref().map(|f|f.value),sample:None,pid:child.id(),dir:dir.clone(),since:Instant::now(),send};
  if let Ok(mut list)=LIVE.lock(){list.push(item);}
  std::thread::spawn(move||{
-  let log=dir.join("venbu-game.log");let mut tail=crate::benchmark::SampleTail::default();let mut last_len=None;let mut unchanged=Instant::now();let mut warned=false;
+  let log=dir.join("venbu-game.log");let mut tail=crate::benchmark::SampleTail::default();let mut sampled_len=None;let mut last_len=None;let mut unchanged=Instant::now();let mut warned=false;
   let _=write_status(&dir,"Game process running");
   let pid=child.id();let mut hung=false;let mut next_diagnostic=Instant::now();
   loop{
@@ -67,8 +67,9 @@ pub fn monitor(mut child:Child,dir:PathBuf,mut cap:Option<CapFile>)->std::sync::
 
    if Instant::now()>=next_diagnostic{next_diagnostic=Instant::now()+Duration::from_secs(5);
    let len=fs::metadata(&log).ok().map(|m|m.len());
-   if len!=last_len{
+   if len!=sampled_len&&metrics_requested(){
     let sample=tail.update(&log);
+    sampled_len=len;
     if let Ok(mut list)=LIVE.lock(){if let Some(row)=list.iter_mut().find(|r|r.pid==pid){row.sample=sample;}}
    }
    let is_hung=window_hung(pid);
@@ -105,6 +106,13 @@ pub fn report(runtime:&Path,instance:&Path)->R<String>{
 #[derive(Clone)]
 pub struct Live{pub cap:Option<u32>,pub sample:Option<(f64,f64)>,pub pid:u32,pub dir:PathBuf,pub since:Instant,pub send:std::sync::mpsc::SyncSender<Action>}
 static LIVE:std::sync::Mutex<Vec<Live>>=std::sync::Mutex::new(Vec::new());
+static LAST_VIEW:std::sync::Mutex<Option<Instant>>=std::sync::Mutex::new(None);
+fn metrics_requested()->bool{
+ LAST_VIEW.lock().is_ok_and(|at|at.as_ref().is_some_and(|t|t.elapsed()<Duration::from_secs(8)))
+}
+pub fn request_metrics(){
+ if let Ok(mut at)=LAST_VIEW.lock(){*at=Some(Instant::now());}
+}
 pub fn live()->Vec<Live>{LIVE.lock().map(|l|l.clone()).unwrap_or_default()}
 #[cfg(not(windows))]fn window_action(_:u32,_:Option<bool>)->bool{false}
 #[cfg(windows)]pub fn game_window_ready(pid:u32)->bool{window_action(pid,None)}
