@@ -3,6 +3,10 @@ use super::{App,egui,tr,ui_shell};
 pub const CURRENT:&str=env!("CARGO_PKG_VERSION");
 struct Release{version:&'static str,title:(&'static str,&'static str),notes:&'static [(&'static str,&'static str)]}
 const RELEASES:&[Release]=&[
+ Release{version:"3.3.2",title:("Venbu 3.3.2 — pomiary i płynność","Venbu 3.3.2 — timings and frame pacing"),notes:&[
+ ("Ustawienia → Wydajność: czasy ostatnich 12 uruchomień GRAJ i GRAJ+ w bieżącym oknie launchera.","Settings → Performance: inspect up to 12 recent PLAY and PLAY+ launches in this launcher session."),
+ ("Równoległa kontrola większych zestawów modów i wspólny odczyt danych do Smart RAM i Core.","Parallel checks for larger mod sets and shared mod inventory for Smart RAM and Core."),
+ ("Poprawiono nadrabianie zaległości przy ładowaniu chunków w trybie jednoosobowym i obliczanie percentyli.","Improved single-player chunk upload catch-up and frame percentile calculations.")]},
  Release{version:"3.3.1",title:("Venbu 3.3.1 — kolejne uruchomienia gry","Venbu 3.3.1 — repeat launches"),notes:&[
  ("Ponowne użycie planu zasobów przy identycznym indeksie gry. Tryb naprawy nadal analizuje indeks od początku.","Reuse asset plans for identical game indexes. Repair mode still parses the index from scratch."),
  ("Menedżer sesji czyta dopisane dane z logu i czeka na zakończenie niepełnych wpisów.","Session Manager reads appended log data and waits for incomplete lines to finish.")]},
