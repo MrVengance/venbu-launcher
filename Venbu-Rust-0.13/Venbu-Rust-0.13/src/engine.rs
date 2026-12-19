@@ -702,7 +702,7 @@ pub fn launch_with_server(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,p
   progress("Sprawdzanie zgodności modów");
   prepare_mod_sets(dir,mc)?;
 
-  let mut rows=crate::mod_library::scan(dir)?;
+  let mut rows=if parallel_copy||recovery_mode{crate::mod_library::scan_active_root(dir)?}else{crate::mod_library::scan(dir)?};
   let foreign=rows.iter().filter(|m|m.enabled&&crate::mod_library::foreign_launcher(m)).map(|m|m.path.clone()).collect::<Vec<_>>();
   if !foreign.is_empty(){
    if !crate::mod_sets::owned_instance(dir,&crate::base()){return Err(crate::mod_library::foreign_launcher_help(dir,&foreign).into())}
