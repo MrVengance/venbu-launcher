@@ -472,7 +472,7 @@ impl App{
   let pl=self.cfg.language==crate::i18n::Language::Pl;
   let mut changed=ui_shell::profiles(ui,&mut self.cfg.profile);
   ui.add_space(16.);
-  let (total,available)=performance::memory();
+  let (total,available)=ui_shell::display_memory(ctx);
   let active=self.sessions.active();
   let limit=performance::session_limit(total,available,self.cfg.ram,self.cfg.smart_ram,active);
   let cap=performance::plan(total,available,0,Some(limit),false).ram;
