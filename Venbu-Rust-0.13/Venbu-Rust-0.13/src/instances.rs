@@ -80,10 +80,13 @@ pub fn backup(dir:&Path,root:&Path)->R<PathBuf>{
 const SNAPSHOT_ROOTS:[&str;10]=["saves","mods","config","resourcepacks","shaderpacks","options.txt","servers.dat","optionsof.txt","optionsshaders.txt","defaultconfigs"];
 const SNAPSHOT_MAX:u64=8*1024*1024*1024;
 const SNAPSHOT_FILES:usize=100_000;
+fn skip_snapshot_entry(low:&str)->bool{
+ matches!(low,"session.lock"|".git"|".env")||["token","credential","password","secret"].iter().any(|s|low.contains(s))
+}
 fn snapshot_copy(src:&Path,dst:&Path,depth:u8,files:&mut usize,bytes:&mut u64)->R<()>{
  if depth>40{return Err(invalid("Zbyt głęboka struktura kopii"))}
  let m=safe(src)?;
- if m.is_dir(){fs::create_dir(dst)?;for entry in fs::read_dir(src)?{let e=entry?;let n=e.file_name();let low=n.to_string_lossy().to_ascii_lowercase();if matches!(low.as_str(),"session.lock"|".git"|".env")||["token","credential","password","secret"].iter().any(|s|low.contains(s)){continue}snapshot_copy(&e.path(),&dst.join(n),depth+1,files,bytes)?;}}
+ if m.is_dir(){fs::create_dir(dst)?;for entry in fs::read_dir(src)?{let e=entry?;let n=e.file_name();let low=n.to_string_lossy().to_ascii_lowercase();if skip_snapshot_entry(&low){continue}snapshot_copy(&e.path(),&dst.join(n),depth+1,files,bytes)?;}}
  else if m.is_file(){
   if *files>=SNAPSHOT_FILES||m.len()>SNAPSHOT_MAX.saturating_sub(*bytes){return Err(invalid("Przekroczono limit kopii (8 GiB / 100 000 plików)"))}
   let mut input=fs::File::open(src)?;let mut output=fs::OpenOptions::new().write(true).create_new(true).open(dst)?;
@@ -219,6 +222,9 @@ pub fn clone_parallel(source:&Path,root:&Path)->R<PathBuf>{clone_for_play(source
 #[cfg(test)]
 pub fn clone_for_play(source:&Path,root:&Path,include_disabled:bool)->R<PathBuf>{clone_session(source,root,include_disabled,false)}
 pub fn clone_session(source:&Path,root:&Path,include_disabled:bool,light:bool)->R<PathBuf>{
+ clone_session_timed(source,root,include_disabled,light,|_|{})
+}
+pub fn clone_session_timed(source:&Path,root:&Path,include_disabled:bool,light:bool,mut completed:impl FnMut(&'static str))->R<PathBuf>{
  if !safe(source)?.is_dir(){return Err(invalid("Nieprawidłowa instancja źródłowa"))}
  let source=source.canonicalize()?;
  let root_path=std::path::absolute(root)?;
@@ -228,9 +234,13 @@ pub fn clone_session(source:&Path,root:&Path,include_disabled:bool,light:bool)->
  if canonical_root.starts_with(&source)||source.starts_with(&canonical_root){return Err(invalid("Foldery sesji nie mogą się zawierać"))}
  let stage=tempfile::Builder::new().prefix("session-").tempdir_in(&root_path)?;
  let mut files=0;let mut bytes=0;
- for name in ["config","resourcepacks","shaderpacks","options.txt","servers.dat","optionsof.txt","optionsshaders.txt","defaultconfigs"]{
-  if light && matches!(name,"resourcepacks"|"shaderpacks"){continue}
+ for name in ["config","options.txt","servers.dat","optionsof.txt","optionsshaders.txt","defaultconfigs"]{
   let src=source.join(name);match fs::symlink_metadata(&src){Ok(_)=>snapshot_copy(&src,&stage.path().join(name),0,&mut files,&mut bytes)?,Err(e) if e.kind()==io::ErrorKind::NotFound=>{},Err(e)=>return Err(e)}
+ }
+ completed("GRAJ+ · ustawienia");
+ if !light{
+  copy_session_packs(&source,stage.path(),&mut files,&mut bytes)?;
+  completed("GRAJ+ · paczki zasobów i shadery");
  }
  let mods=source.join("mods");
  if exists_checked(&mods)?{
@@ -238,6 +248,7 @@ pub fn clone_session(source:&Path,root:&Path,include_disabled:bool,light:bool)->
   let dest=stage.path().join("mods");fs::create_dir(&dest)?;
   copy_session_mods(&mods,&dest,include_disabled,&mut files,&mut bytes)?;
  }
+ completed("GRAJ+ · mody");
  let managed=source.join("venbu-core-managed");
  if exists_checked(&managed)?{
   if !safe(&managed)?.is_dir(){return Err(invalid("Nieprawidłowy katalog Core"))}
@@ -263,14 +274,52 @@ pub fn clone_session(source:&Path,root:&Path,include_disabled:bool,light:bool)->
  assert!(source.join("mods/off.jar.disabled").is_file());
  let a=clone_parallel(&source,&root).unwrap();let b=clone_parallel(&source,&root).unwrap();assert_ne!(a,b);for p in [&a,&b]{assert_eq!(fs::read(p.join("mods/test.jar")).unwrap(),b"mod");assert!(p.join("mods/off.jar.disabled").is_file());assert!(p.join("config/settings.json").is_file());for n in ["saves","mods/archived","venbu-game.log","venbu-game-process.json","accounts.json"]{assert!(!p.join(n).exists());}}fs::write(a.join("options.txt"),b"changed").unwrap();assert_eq!(fs::read(source.join("options.txt")).unwrap(),b"original");assert_eq!(fs::read(b.join("options.txt")).unwrap(),b"original");assert!(clone_parallel(&source,&source.join("sessions")).is_err());}}
 
-struct SessionJar{src:PathBuf,dst:PathBuf,size:u64,modified:Option<SystemTime>}
-fn copy_jar_batch(batch:&[SessionJar])->R<()>{
+// Queue loose files from both pack directories together. Unpacked trees
+// retain the recursive snapshot filters, depth limit and byte budget.
+fn copy_session_packs(source:&Path,dest:&Path,files:&mut usize,bytes:&mut u64)->R<()>{
+ let mut jobs=Vec::new();
+ let mut queued_bytes=0;
+ let (mut count,mut size)=(*files,*bytes);
+ for folder in ["resourcepacks","shaderpacks"]{
+  let src=source.join(folder);
+  let dst=dest.join(folder);
+  if !exists_checked(&src)?{continue}
+  if !safe(&src)?.is_dir(){return Err(invalid("Nieprawidłowy folder paczek"))}
+  fs::create_dir(&dst)?;
+  for entry in fs::read_dir(&src)?{
+   let entry=entry?;
+   let name=entry.file_name();
+   if skip_snapshot_entry(&name.to_string_lossy().to_ascii_lowercase()){continue}
+   let path=entry.path();
+   let target=dst.join(name);
+   let meta=safe(&path)?;
+   if meta.is_dir(){
+    snapshot_copy(&path,&target,1,&mut count,&mut size)?;
+    continue
+   }
+   if !meta.is_file(){return Err(invalid("Niedozwolony typ pliku paczki"))}
+   if count>=SNAPSHOT_FILES||meta.len()>SNAPSHOT_MAX.saturating_sub(size){
+    return Err(invalid("Przekroczono limit kopii (8 GiB / 100 000 plików)"))
+   }
+   count+=1;
+   size+=meta.len();
+   queued_bytes+=meta.len();
+   jobs.push(SessionFile{src:path,dst:target,size:meta.len(),modified:meta.modified().ok()});
+  }
+ }
+ run_session_copy(jobs,queued_bytes,2)?;
+ *files=count;
+ *bytes=size;
+ Ok(())
+}
+struct SessionFile{src:PathBuf,dst:PathBuf,size:u64,modified:Option<SystemTime>}
+fn copy_file_batch(batch:&[SessionFile])->R<()>{
  use std::io::{Read,Write};
  if batch.is_empty(){return Ok(())}
  let mut buffer=vec![0u8;256*1024];
  for job in batch{
   let meta=safe(&job.src)?;
-  if !meta.is_file()||meta.len()!=job.size||meta.modified().ok()!=job.modified{return Err(invalid("Mod zmienił się przed kopiowaniem"))}
+  if !meta.is_file()||meta.len()!=job.size||meta.modified().ok()!=job.modified{return Err(invalid("Plik sesji zmienił się przed kopiowaniem"))}
   let mut input=fs::File::open(&job.src)?;
   let mut output=fs::OpenOptions::new().write(true).create_new(true).open(&job.dst)?;
   let mut left=job.size;
@@ -282,7 +331,7 @@ fn copy_jar_batch(batch:&[SessionJar])->R<()>{
   }
   let after=safe(&job.src)?;
   if !after.is_file()||after.len()!=job.size||after.modified().ok()!=job.modified||input.read(&mut buffer[..1])?!=0{
-   return Err(invalid("Mod zmienił się podczas kopiowania"))
+   return Err(invalid("Plik sesji zmienił się podczas kopiowania"))
   }
  }
  Ok(())
@@ -299,13 +348,17 @@ fn copy_session_mods(src:&Path,dst:&Path,disabled:bool,files:&mut usize,bytes:&m
    return Err(invalid("Przekroczono limit kopii (8 GiB / 100 000 plików)"))
   }
   total+=m.len();
-  jobs.push(SessionJar{src:entry.path(),dst:dst.join(&name),size:m.len(),modified:m.modified().ok()});
+  jobs.push(SessionFile{src:entry.path(),dst:dst.join(&name),size:m.len(),modified:m.modified().ok()});
  }
  let count=jobs.len();
- if count>=4&&total>=8*1024*1024&&crate::performance::logical_cpus()>=4&&crate::performance::memory().1>=6{
-  copy_two_lanes(jobs)?;
- }else{copy_jar_batch(&jobs)?;}
+ run_session_copy(jobs,total,4)?;
  *files+=count;*bytes+=total;Ok(())
+}
+fn run_session_copy(jobs:Vec<SessionFile>,total:u64,min_files:usize)->R<()>{
+ if jobs.len()>=min_files&&total>=8*1024*1024&&crate::performance::logical_cpus()>=4&&crate::performance::memory().1>=6{
+  copy_two_lanes(jobs)?;
+ }else{copy_file_batch(&jobs)?;}
+ Ok(())
 }
 #[test]
 fn session_jar_limits_and_independence(){
@@ -322,14 +375,14 @@ fn session_jar_limits_and_independence(){
  assert!(copy_session_mods(&src,&dst,false,&mut files,&mut size).is_err());
 }
 
-fn copy_two_lanes(mut jobs:Vec<SessionJar>)->R<()>{
+fn copy_two_lanes(mut jobs:Vec<SessionFile>)->R<()>{
   jobs.sort_unstable_by_key(|j|std::cmp::Reverse(j.size));
   let mut lanes=[Vec::new(),Vec::new()];let mut load=[0u64;2];
   for job in jobs{let i=usize::from(load[1]<load[0]);load[i]+=job.size;lanes[i].push(job);}
   std::thread::scope(|scope|->R<()>{
-   let worker=scope.spawn(||copy_jar_batch(&lanes[1]));
-   let local=copy_jar_batch(&lanes[0]);
-   worker.join().map_err(|_|invalid("Przerwano kopiowanie modów"))??;
+   let worker=scope.spawn(||copy_file_batch(&lanes[1]));
+   let local=copy_file_batch(&lanes[0]);
+   worker.join().map_err(|_|invalid("Przerwano kopiowanie plików sesji"))??;
    local
   })?;
  Ok(())
@@ -341,8 +394,56 @@ fn parallel_session_jars_are_exact(){
  for i in 1..=6{
   let src=t.path().join(format!("src{i}.jar"));let dst=t.path().join(format!("dst{i}.jar"));
   fs::write(&src,vec![i as u8;65537*i]).unwrap();
-  let meta=safe(&src).unwrap();jobs.push(SessionJar{src,dst,size:meta.len(),modified:meta.modified().ok()});
+  let meta=safe(&src).unwrap();jobs.push(SessionFile{src,dst,size:meta.len(),modified:meta.modified().ok()});
  }
  copy_two_lanes(jobs).unwrap();
  for i in 1..=6{assert_eq!(fs::read(t.path().join(format!("dst{i}.jar"))).unwrap(),vec![i as u8;65537*i]);}
+}
+
+#[test]
+fn session_pack_copy_filters_and_limits(){
+ let t=tempfile::tempdir().unwrap();
+ let game=t.path().join("game");
+ let out=t.path().join("out");
+ fs::create_dir_all(game.join("resourcepacks/custom")).unwrap();
+ fs::create_dir_all(game.join("shaderpacks")).unwrap();
+ fs::create_dir(&out).unwrap();
+ for (name,data) in [("resourcepacks/custom/pack.mcmeta","meta"),("resourcepacks/a.zip","aaa"),
+  ("shaderpacks/b.zip","bbb"),("shaderpacks/Token.txt","private"),("resourcepacks/custom/.env","private")]{
+  fs::write(game.join(name),data).unwrap();
+ }
+ let mut count=1;
+ let mut size=5;
+ copy_session_packs(&game,&out,&mut count,&mut size).unwrap();
+ assert_eq!((count,size),(4,15));
+ assert_eq!(fs::read(out.join("resourcepacks/custom/pack.mcmeta")).unwrap(),b"meta");
+ assert!(!out.join("shaderpacks/Token.txt").exists());
+ assert!(!out.join("resourcepacks/custom/.env").exists());
+ fs::write(out.join("shaderpacks/b.zip"),"changed").unwrap();
+ assert_eq!(fs::read(game.join("shaderpacks/b.zip")).unwrap(),b"bbb");
+ for (mut files,mut bytes) in [(SNAPSHOT_FILES-2,0),(0,SNAPSHOT_MAX-9)]{
+  let tmp=tempfile::tempdir().unwrap();
+  let before=(files,bytes);
+  assert!(copy_session_packs(&game,tmp.path(),&mut files,&mut bytes).is_err());
+  assert_eq!((files,bytes),before);
+ }
+}
+#[test]
+fn session_pack_timings_and_light_mode(){
+ let t=tempfile::tempdir().unwrap();
+ let game=t.path().join("game");
+ let root=t.path().join("sessions");
+ for folder in ["resourcepacks","shaderpacks"]{
+  fs::create_dir_all(game.join(folder)).unwrap();
+  fs::write(game.join(folder).join("test.zip"),vec![42u8;4*1024*1024]).unwrap();
+ }
+ for light in [true,false]{
+  let mut phases=Vec::new();
+  let dir=clone_session_timed(&game,&root,false,light,|phase|phases.push(phase)).unwrap();
+  assert_eq!(phases.len(),if light{2}else{3});
+  for folder in ["resourcepacks","shaderpacks"]{
+   let p=dir.join(folder).join("test.zip");
+   if light{assert!(!p.exists())}else{assert_eq!(fs::read(p).unwrap(),vec![42u8;4*1024*1024]);}
+  }
+ }
 }
