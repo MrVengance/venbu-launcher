@@ -3,6 +3,10 @@ use super::{App,egui,tr,ui_shell};
 pub const CURRENT:&str=env!("CARGO_PKG_VERSION");
 struct Release{version:&'static str,title:(&'static str,&'static str),notes:&'static [(&'static str,&'static str)]}
 const RELEASES:&[Release]=&[
+ Release{version:"3.3.8",title:("Venbu 3.3.8 — szybszy GRAJ+","Venbu 3.3.8 — faster PLAY+"),notes:&[
+ ("Po otwarciu gry Venbu przygotowuje w tle osobną kopię paczek i shaderów do 2 GiB, jeśli pozostanie 3 GiB wolnego miejsca. Zmienione paczki są kopiowane od nowa.","After game startup, Venbu prepares a separate copy of packs and shaders up to 2 GiB with 3 GiB of disk space left free. Changed packs are copied again."),
+ ("GRAJ+ może użyć sprawdzonej kopii klienta Fabric z tej samej instancji i wersji. Czasy uruchamiania pokazują użyte skróty.","PLAY+ can reuse a verified Fabric client copy from the same instance and version. Launch timings indicate reuse.")
+ ]},
  Release{version:"3.3.7",title:("Venbu 3.3.7 — poprawka startu gry","Venbu 3.3.7 — game startup fix"),notes:&[
  ("Wycofaliśmy eksperymentalną pamięć klas Javy. Venbu ignoruje wcześniejsze ustawienie i nie używa utworzonych przez nie archiwów.","Removed the experimental Java class cache. Venbu ignores the old setting and does not use its archives."),
  ("Jeśli Venbu nie potwierdzi okna gry, szczegóły pokazują ostatni rozpoznany etap uruchamiania i nazwę logu.","When the game window cannot be confirmed, details show the last detected startup stage and log filename.")]},
