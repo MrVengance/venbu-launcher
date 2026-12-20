@@ -3,6 +3,9 @@ use super::{App,egui,tr,ui_shell};
 pub const CURRENT:&str=env!("CARGO_PKG_VERSION");
 struct Release{version:&'static str,title:(&'static str,&'static str),notes:&'static [(&'static str,&'static str)]}
 const RELEASES:&[Release]=&[
+ Release{version:"3.3.7",title:("Venbu 3.3.7 — poprawka startu gry","Venbu 3.3.7 — game startup fix"),notes:&[
+ ("Wycofaliśmy eksperymentalną pamięć klas Javy. Venbu ignoruje wcześniejsze ustawienie i nie używa utworzonych przez nie archiwów.","Removed the experimental Java class cache. Venbu ignores the old setting and does not use its archives."),
+ ("Jeśli Venbu nie potwierdzi okna gry, szczegóły pokazują ostatni rozpoznany etap uruchamiania i nazwę logu.","When the game window cannot be confirmed, details show the last detected startup stage and log filename.")]},
  Release{version:"3.3.6",title:("Venbu 3.3.6 — zwykły start gry","Venbu 3.3.6 — standard game launch"),notes:&[
  ("Rozwiń czas oczekiwania na okno gry, aby sprawdzić etapy startu. Opcjonalna pamięć klas Javy dla GRAJ wymaga Fabric, Javy 21 i G1.","Launch history shows milestones before the game window. The optional PLAY class cache requires Fabric, Java 21 and G1."),
  ("GRAJ korzysta z aktualnego wyniku weryfikacji paczki FPS z wersji 3.3.5, jeśli pliki i ustawienia są zgodne. Mniej powtórnych zapytań do Modrinth.","PLAY reuses a fresh FPS Pack check from 3.3.5 when files and settings match. Fewer duplicate Modrinth requests."),
