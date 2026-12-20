@@ -808,8 +808,8 @@ fn launch_natives(root:&Path,dir:&Path,mc:&str,parallel:bool)->R<PathBuf>{
  Ok(path)
 }
 #[cfg(test)]mod native_session_tests{use super::*;#[test]fn ordinary_uses_previous_cache_and_parallel_is_separate(){let d=tempfile::tempdir().unwrap();let r=d.path().join("runtime");fs::create_dir(&r).unwrap();let a=d.path().join("session-first");let b=d.path().join("session-second");let primary=launch_natives(&r,&a,"1.21.4",false).unwrap();let x=launch_natives(&r,&a,"1.21.4",true).unwrap();let y=launch_natives(&r,&b,"1.21.4",true).unwrap();assert_eq!(primary,r.join("natives/1.21.4"));assert_ne!(primary,x);assert_ne!(x,y);fs::write(x.join("native.dll"),b"a").unwrap();assert!(!primary.join("native.dll").exists());assert!(!y.join("native.dll").exists());assert!(native_path(&r,&a,"../bad",true).is_err());assert!(native_path(&r,&d.path().join("other"),"1.21.4",true).is_err());}}
-pub fn launch(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,profile:usize,apply_profile:bool,requested_core:crate::performance::CoreSettings,a:Option<&Account>,mc:&str,use_fabric:bool,use_quilt:bool,forge:bool,neo:bool,progress:impl FnMut(&str))->R<Option<std::sync::mpsc::Receiver<crate::guardian::GameExit>>> {launch_with_server(root,dir,ram,smart_ram,zgc,profile,apply_profile,requested_core,a,mc,use_fabric,use_quilt,forge,neo,0,0,None,false,progress)}
-pub fn launch_with_server(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,profile:usize,apply_profile:bool,requested_core:crate::performance::CoreSettings,a:Option<&Account>,mc:&str,use_fabric:bool,use_quilt:bool,forge:bool,neo:bool,active_sessions:usize,background_fps:u32,server:Option<&str>,play_cds:bool,mut progress:impl FnMut(&str))->R<Option<std::sync::mpsc::Receiver<crate::guardian::GameExit>>> {let parallel_copy=active_sessions>0;let preparation_started=std::time::Instant::now();if [use_fabric,use_quilt,forge,neo].into_iter().filter(|v|*v).count()>1{return Err("Wybierz tylko jeden modloader".into())}safe_component(mc)?;let mut core=crate::performance::CoreSettings::managed();let recovery_mode=requested_core.safe_mode;core.safe_mode=recovery_mode;core.target_fps=crate::performance::normalize_target(requested_core.target_fps);let core_available=crate::performance::core_supported(mc,use_fabric);if !core_available{core.safe_mode=true;}if a.is_some_and(Account::expired){return Err("Sesja Minecraft wygasła; zaloguj się ponownie".into())}progress("Sprawdzanie konta Minecraft");let c=client()?;if let Some(account)=a{let response=auth_status(c.get("https://api.minecraftservices.com/minecraft/profile").bearer_auth(&account.token).send()?,"Minecraft Java profile")?;let profile:Value=response.json()?;if profile["id"].as_str()!=Some(account.uuid.as_str()){return Err("Minecraft session no longer matches the selected profile. Sign in again.".into())}}progress("Katalog wersji i metadane");fs::create_dir_all(root)?;fs::create_dir_all(dir)?;
+pub fn launch(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,profile:usize,apply_profile:bool,requested_core:crate::performance::CoreSettings,a:Option<&Account>,mc:&str,use_fabric:bool,use_quilt:bool,forge:bool,neo:bool,progress:impl FnMut(&str))->R<Option<std::sync::mpsc::Receiver<crate::guardian::GameExit>>> {launch_with_server(root,dir,ram,smart_ram,zgc,profile,apply_profile,requested_core,a,mc,use_fabric,use_quilt,forge,neo,0,0,None,progress)}
+pub fn launch_with_server(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,profile:usize,apply_profile:bool,requested_core:crate::performance::CoreSettings,a:Option<&Account>,mc:&str,use_fabric:bool,use_quilt:bool,forge:bool,neo:bool,active_sessions:usize,background_fps:u32,server:Option<&str>,mut progress:impl FnMut(&str))->R<Option<std::sync::mpsc::Receiver<crate::guardian::GameExit>>> {let parallel_copy=active_sessions>0;let preparation_started=std::time::Instant::now();if [use_fabric,use_quilt,forge,neo].into_iter().filter(|v|*v).count()>1{return Err("Wybierz tylko jeden modloader".into())}safe_component(mc)?;let mut core=crate::performance::CoreSettings::managed();let recovery_mode=requested_core.safe_mode;core.safe_mode=recovery_mode;core.target_fps=crate::performance::normalize_target(requested_core.target_fps);let core_available=crate::performance::core_supported(mc,use_fabric);if !core_available{core.safe_mode=true;}if a.is_some_and(Account::expired){return Err("Sesja Minecraft wygasła; zaloguj się ponownie".into())}progress("Sprawdzanie konta Minecraft");let c=client()?;if let Some(account)=a{let response=auth_status(c.get("https://api.minecraftservices.com/minecraft/profile").bearer_auth(&account.token).send()?,"Minecraft Java profile")?;let profile:Value=response.json()?;if profile["id"].as_str()!=Some(account.uuid.as_str()){return Err("Minecraft session no longer matches the selected profile. Sign in again.".into())}}progress("Katalog wersji i metadane");fs::create_dir_all(root)?;fs::create_dir_all(dir)?;
  crate::guardian::preflight(root,dir,a.is_some())?;crate::guardian::ensure_game_stopped(dir)?;
  // Public loader metadata is independent of the version JSON and Java.
  // Only start after authentication and preflight. No files are changed by this task.
@@ -920,23 +920,15 @@ if idx["virtual"]==true||idx["map_to_resources"]==true {for (name,obj) in idx["o
  let preferred=if core.learn_modules&&!core.safe_mode&&core_available{crate::performance::consensus_from_log(&dir.join("venbu-game.log"),&learning_key)&core.modules}else{0};
  let bg=if core_available&&!core.safe_mode&&matches!(background_fps,15|30|60){background_fps}else{0};
  let mut cap=if core_available&&!core.safe_mode{crate::guardian::CapFile::create(dir,bg).ok()}else{None};
- let archive=if cds_eligible(play_cds,major,use_fabric,parallel_copy,core.safe_mode,use_zgc)&&core_available{
-  play_archive(root,dir,mc,&java).ok()
- }else{None};
  let mut cmd=Command::new(java);cmd.args(core.flags(profile)).arg(format!("-Dvenbu.preferred={preferred}")).arg(format!("-Dvenbu.backgroundFps={bg}")).arg("-Dvenbu.launcher=true").arg(format!("-Dvenbu.gameVersion={mc}")).arg(format!("-Dvenbu.targetFps={}",core.target_fps));if let Some(file)=&cap{cmd.arg(format!("-Dvenbu.sessionCap={}",file.name()));}
  let universal_arg=if !recovery_mode&&crate::performance::core_tier(mc,use_fabric,major)==crate::performance::CoreTier::Universal{let agent=std::path::absolute(universal_agent(root)?)?;let mut arg=std::ffi::OsString::from("-javaagent:");arg.push(agent);Some(arg)}else{None};cmd.args(universal_arg.iter());
- if let Some(path)=&archive{
-  let mut option=std::ffi::OsString::from("-XX:SharedArchiveFile=");
-  option.push(path);
-  cmd.arg("-Xshare:auto").arg("-XX:+AutoCreateSharedArchive").arg(option);
- }
  cmd.current_dir(dir).arg(format!("-Xms{}G",plan.initial)).arg(format!("-Xmx{}G",plan.ram));cmd.args(crate::performance::jvm_flags(major,use_zgc,plan.ram));if meta["arguments"]["jvm"].is_null(){cmd.arg(format!("-Djava.library.path={}",natives.display())).arg("-cp").arg(vars["classpath"].clone());}for x in args(&meta["arguments"]["jvm"]).into_iter().chain(args(&fabric["arguments"]["jvm"])){let arg=expand(x);if !heap_size_arg(&arg){cmd.arg(arg);}}if let Some(log)=meta["logging"]["client"]["file"].as_object(){let id=log.get("id").and_then(Value::as_str).ok_or("Logging id missing")?;safe_component(id)?;let path=root.join("assets").join("log_configs").join(id);download(&c,s(&meta["logging"]["client"]["file"]["url"])?,&path,meta["logging"]["client"]["file"]["sha1"].as_str().unwrap_or(""))?;if let Some(arg)=meta["logging"]["client"]["argument"].as_str(){cmd.arg(arg.replace("${path}",&path.display().to_string()));}}cmd.arg(s(&fabric["mainClass"])?);let game_args=merged_game_args(&meta,&fabric);for x in game_args{cmd.arg(expand(x));}if let Some(address)=server{crate::servers::parse_address(address)?;if !crate::servers::supports_quickplay(mc){return Err("Quick Play wymaga Minecraft 1.20 lub nowszego".into())}cmd.arg("--quickPlayMultiplayer").arg(address);}if a.expired(){return Err("Minecraft session expired during preparation. Sign in again; downloaded files are preserved.".into())}
  progress("Uruchamianie procesu Minecraft");let log_path=dir.join("venbu-game.log");if log_path.is_file(){rotate_game_log(&log_path,&dir.join("venbu-game.previous.log"))?;}let log=fs::File::create(&log_path)?;
  let mut log=log;use std::io::Write;writeln!(log,"VENBU_CONTEXT {learning_key}")?;
- if play_cds{writeln!(log,"VENBU_APP_CDS {}",match &archive{Some(p) if p.is_file()=>"requested-existing",Some(_)=>"requested-create",None=>"inactive"})?;}writeln!(log,"VENBU_GC {}",if use_zgc&&major>=21&&plan.ram>=4{"ZGC"}else{"G1"})?;writeln!(log,"VENBU_STARTUP_SAFE_MODE {recovery_mode}")?;writeln!(log,"VENBU_PREPARATION_MS {}",preparation_started.elapsed().as_millis())?;writeln!(log,"VENBU_HEAP_MIB initial={} max={} smart={smart_ram}",plan.initial*1024,plan.ram*1024)?;log.flush()?;
+writeln!(log,"VENBU_GC {}",if use_zgc&&major>=21&&plan.ram>=4{"ZGC"}else{"G1"})?;writeln!(log,"VENBU_STARTUP_SAFE_MODE {recovery_mode}")?;writeln!(log,"VENBU_PREPARATION_MS {}",preparation_started.elapsed().as_millis())?;writeln!(log,"VENBU_HEAP_MIB initial={} max={} smart={smart_ram}",plan.initial*1024,plan.ram*1024)?;log.flush()?;
  quiet_game_command(&mut cmd);
  cmd.stdout(Stdio::from(log.try_clone()?)).stderr(Stdio::from(log));
- let recovery=archive.is_some()||universal_arg.is_some()||(core_available&&core.recover_start&&!core.safe_mode&&(core.metrics||(profile==0&&core.modules!=0)));
+ let recovery=universal_arg.is_some()||(core_available&&core.recover_start&&!core.safe_mode&&(core.metrics||(profile==0&&core.modules!=0)));
  let mut child=cmd.spawn()?;if let Err(e)=crate::guardian::record_game_process(&child,dir){let _=child.kill();let _=child.wait();return Err(e)}progress("Sprawdzanie startu procesu gry");
  match wait_for_game_window(&mut child,&log_path,&mut progress).unwrap_or(GameStartup::Pending){
   GameStartup::Ready=>{},
@@ -945,7 +937,7 @@ if idx["virtual"]==true||idx["map_to_resources"]==true {for (name,obj) in idx["o
   if exit.success()||!recovery||crate::diagnostics::known_loader_resolution_failure(&log_path){return Err(format!("Minecraft zakończył proces podczas startu ({exit}). {} Log: {}",crate::diagnostics::inspect(dir).unwrap_or_default(),log_path.display()).into())}
   let mut safe=core;safe.safe_mode=true;
   cap=None;let mut retry=Command::new(cmd.get_program());retry.current_dir(dir).args(safe.flags(profile)).arg("-Dvenbu.preferred=0");
-  retry.args(crate::performance::jvm_flags(major,false,plan.ram));retry.args(cmd.get_args().skip(core.flags(profile).len()+1).filter(|arg|!cds_option(arg)&&!arg.to_string_lossy().starts_with("-Dvenbu.sessionCap=")&&!arg.to_string_lossy().starts_with("-Dvenbu.backgroundFps=")&&!matches!(arg.to_str(),Some("-XX:+UseZGC"|"-XX:+ZGenerational"|"-XX:+UseG1GC"))&&universal_arg.as_ref().is_none_or(|owned|*arg!=owned.as_os_str())));drop(cmd);
+  retry.args(crate::performance::jvm_flags(major,false,plan.ram));retry.args(cmd.get_args().skip(core.flags(profile).len()+1).filter(|arg|!arg.to_string_lossy().starts_with("-Dvenbu.sessionCap=")&&!arg.to_string_lossy().starts_with("-Dvenbu.backgroundFps=")&&!matches!(arg.to_str(),Some("-XX:+UseZGC"|"-XX:+ZGenerational"|"-XX:+UseG1GC"))&&universal_arg.as_ref().is_none_or(|owned|*arg!=owned.as_os_str())));drop(cmd);
   let first_diagnostic=crate::diagnostics::inspect(dir).unwrap_or_default();
   let failed=dir.join(format!("venbu-game.failed-start-{}.log",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()));
   fs::rename(&log_path,&failed)?;
@@ -988,7 +980,12 @@ fn wait_for_game_window(child:&mut std::process::Child,log_path:&Path,progress:&
    return Ok(GameStartup::Pending)
   }}
   let elapsed=start.elapsed().as_secs();
-  if elapsed>=120{return Ok(GameStartup::Pending)}
+  if elapsed>=120{
+   // Include the last second of log output without inferring readiness from it.
+   let _=startup_fatal_log(log_path,&mut startup_buffer,&mut seen,progress);
+   if let Some(exit)=child.try_wait()?{return Ok(GameStartup::Exited(exit))}
+   return Ok(GameStartup::Pending)
+  }
   if elapsed>=last_report+5{last_report=elapsed;progress(&format!("Oczekiwanie na okno Minecraft ({elapsed}/120 s)…"));}
   std::thread::sleep(Duration::from_millis(250));
  }
@@ -1043,36 +1040,6 @@ fn core_context(dir:&Path,mods:Vec<String>,mc:&str,loader:&Value,profile:usize,r
 for m in mods{h.update(m.as_bytes());h.update([0]);}for name in ["options.txt","optionsof.txt","config/sodium-options.json","optionsshaders.txt"]{let path=dir.join(name);if plain_meta(&path).is_ok_and(|m|m.is_file()&&m.len()<=2*1024*1024){if let Ok(hash)=file_hash(&path){h.update(name.as_bytes());h.update(hash.as_bytes());}}}format!("{:x}",h.finalize())
 }
 
-fn cds_eligible(enabled:bool,major:u64,fabric:bool,parallel:bool,safe:bool,zgc:bool)->bool{
- enabled&&major==21&&fabric&&!parallel&&!safe&&!zgc
-}
-fn cds_option(arg:&std::ffi::OsStr)->bool{
- matches!(arg.to_str(),Some("-Xshare:auto"|"-XX:+AutoCreateSharedArchive"))||
- arg.to_string_lossy().starts_with("-XX:SharedArchiveFile=")
-}
-// Never load an archive from an imported game directory. Scope it to the
-// launcher-managed runtime, version and instance. HotSpot checks the classpath.
-fn play_archive(root:&Path,dir:&Path,mc:&str,java:&Path)->R<PathBuf>{
- let root=std::path::absolute(root)?;
- if !plain_meta(&root)?.is_dir(){return Err("Invalid CDS root".into())}
- let bin=java.parent().ok_or("Java bin missing")?;
- if !plain_meta(&bin.join("server/classes.jsa")).is_ok_and(|m|m.is_file()){
-  return Err("Base archive unavailable".into())
- }
- let cache=root.join("venbu-appcds");
- if let Err(e)=fs::create_dir(&cache){if e.kind()!=std::io::ErrorKind::AlreadyExists{return Err(e.into())}}
- if !plain_meta(&cache)?.is_dir(){return Err("Invalid CDS cache".into())}
- let mut h=sha2::Sha256::new();
- h.update(dir.canonicalize()?.as_os_str().as_encoded_bytes());h.update([0]);h.update(mc.as_bytes());
- let path=cache.join(format!("{:x}.jsa",h.finalize()));
- if path.to_string_lossy().contains(';'){return Err("Invalid CDS path".into())}
- match fs::symlink_metadata(&path){
-  Ok(_)=>{let meta=plain_meta(&path)?;if !meta.is_file()||meta.len()==0{return Err("Invalid CDS archive".into())}}
-  Err(e) if e.kind()==std::io::ErrorKind::NotFound=>crate::guardian::require_download_space(&cache,1024*1024*1024)?,
-  Err(e)=>return Err(e.into())
- }
- Ok(path)
-}
 fn universal_agent(root:&Path)->R<PathBuf>{
  let bytes=include_bytes!("../core/build/libs/venbu-universal-agent.jar");
  let dir=root.join("venbu-universal");fs::create_dir_all(&dir)?;
@@ -1902,16 +1869,6 @@ mod normal_play_tests{
   }
   assert_eq!(latest.len(),8);
  }
-}
-
-#[test]
-fn app_cds_is_opt_in_and_safe_retry_excludes_archive_options(){
- assert!(cds_eligible(true,21,true,false,false,false));
- for (on,java,fabric,parallel,safe,zgc) in [(false,21,true,false,false,false),(true,17,true,false,false,false),(true,21,false,false,false,false),(true,21,true,true,false,false),(true,21,true,false,true,false),(true,21,true,false,false,true)]{
-  assert!(!cds_eligible(on,java,fabric,parallel,safe,zgc));
- }
- for arg in ["-Xshare:auto","-XX:+AutoCreateSharedArchive","-XX:SharedArchiveFile=C:/some path/local.jsa"]{assert!(cds_option(std::ffi::OsStr::new(arg)));}
- assert!(!cds_option(std::ffi::OsStr::new("-Xmx4G")));
 }
 
 #[test]
