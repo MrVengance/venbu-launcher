@@ -6,6 +6,10 @@ fn classify(log:&str)->Vec<&'static str>{
  for (patterns,msg) in [
   (&["stacktraceelement.getfilename()\" is null"][..],"Wtórna awaria raportu Minecraft; pierwotny wyjątek może być ukryty."),
   (&["redirect conflict. skipping vanillafix.crashui.mixins.json"][..],"Konflikt VanillaFix i NotEnoughCrashes; przetestuj bez obu modów obsługi awarii."),
+  (&["gc overhead limit exceeded","to-space exhausted"][..],"JVM nie odzyskuje dość pamięci. Sprawdź trend heap w analizie sesji oraz liczbę aktywnych gier."),
+  (&["unable to create native thread","native memory allocation (malloc) failed","the paging file is too small"][..],"Brakuje pamięci systemowej poza stertą Javy. Zamknij zbędne sesje i sprawdź pamięć wirtualną Windows."),
+  (&["leak: release() was not called","leak: bytebuf.release() was not called"][..],"Możliwy wyciek buforów sieciowych. Porównaj zachowanie po rozłączeniu z serwerem."),
+  (&["injectionerror: critical injection failure","invalidinjectionexception"][..],"Nie udało się zastosować wstrzyknięcia Mixin. Sprawdź mody ingerujące w tę samą funkcję gry."),
   (&["outofmemoryerror","could not reserve enough space"][..],"Problem z pamięcią JVM; sprawdź plan RAM."),
   (&["unsupportedclassversionerror"][..],"Niezgodna wersja Javy lub moda."),
   (&["mixinapplyerror","invalidmixinexception","mixin transformation"][..],"Możliwy konflikt Mixin; sprawdź zgodność modów."),
