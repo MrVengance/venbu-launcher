@@ -808,8 +808,8 @@ fn launch_natives(root:&Path,dir:&Path,mc:&str,parallel:bool)->R<PathBuf>{
  Ok(path)
 }
 #[cfg(test)]mod native_session_tests{use super::*;#[test]fn ordinary_uses_previous_cache_and_parallel_is_separate(){let d=tempfile::tempdir().unwrap();let r=d.path().join("runtime");fs::create_dir(&r).unwrap();let a=d.path().join("session-first");let b=d.path().join("session-second");let primary=launch_natives(&r,&a,"1.21.4",false).unwrap();let x=launch_natives(&r,&a,"1.21.4",true).unwrap();let y=launch_natives(&r,&b,"1.21.4",true).unwrap();assert_eq!(primary,r.join("natives/1.21.4"));assert_ne!(primary,x);assert_ne!(x,y);fs::write(x.join("native.dll"),b"a").unwrap();assert!(!primary.join("native.dll").exists());assert!(!y.join("native.dll").exists());assert!(native_path(&r,&a,"../bad",true).is_err());assert!(native_path(&r,&d.path().join("other"),"1.21.4",true).is_err());}}
-pub fn launch(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,profile:usize,apply_profile:bool,requested_core:crate::performance::CoreSettings,a:Option<&Account>,mc:&str,use_fabric:bool,use_quilt:bool,forge:bool,neo:bool,progress:impl FnMut(&str))->R<Option<std::sync::mpsc::Receiver<crate::guardian::GameExit>>> {launch_with_server(root,dir,ram,smart_ram,zgc,profile,apply_profile,requested_core,a,mc,use_fabric,use_quilt,forge,neo,0,0,None,None,progress)}
-pub fn launch_with_server(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,profile:usize,apply_profile:bool,requested_core:crate::performance::CoreSettings,a:Option<&Account>,mc:&str,use_fabric:bool,use_quilt:bool,forge:bool,neo:bool,active_sessions:usize,background_fps:u32,server:Option<&str>,session_source:Option<&Path>,mut progress:impl FnMut(&str))->R<Option<std::sync::mpsc::Receiver<crate::guardian::GameExit>>> {let parallel_copy=active_sessions>0;let preparation_started=std::time::Instant::now();if [use_fabric,use_quilt,forge,neo].into_iter().filter(|v|*v).count()>1{return Err("Wybierz tylko jeden modloader".into())}safe_component(mc)?;let mut core=crate::performance::CoreSettings::managed();let recovery_mode=requested_core.safe_mode;core.safe_mode=recovery_mode;core.target_fps=crate::performance::normalize_target(requested_core.target_fps);let core_available=crate::performance::core_supported(mc,use_fabric);if !core_available{core.safe_mode=true;}if a.is_some_and(Account::expired){return Err("Sesja Minecraft wygasła; zaloguj się ponownie".into())}progress("Sprawdzanie konta Minecraft");let c=client()?;if let Some(account)=a{let response=auth_status(c.get("https://api.minecraftservices.com/minecraft/profile").bearer_auth(&account.token).send()?,"Minecraft Java profile")?;let profile:Value=response.json()?;if profile["id"].as_str()!=Some(account.uuid.as_str()){return Err("Minecraft session no longer matches the selected profile. Sign in again.".into())}}progress("Katalog wersji i metadane");fs::create_dir_all(root)?;fs::create_dir_all(dir)?;
+pub fn launch(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,profile:usize,apply_profile:bool,requested_core:crate::performance::CoreSettings,a:Option<&Account>,mc:&str,use_fabric:bool,use_quilt:bool,forge:bool,neo:bool,progress:impl FnMut(&str))->R<Option<std::sync::mpsc::Receiver<crate::guardian::GameExit>>> {launch_with_server(root,dir,ram,smart_ram,zgc,profile,apply_profile,requested_core,a,mc,use_fabric,use_quilt,forge,neo,0,0,None,None,None,progress)}
+pub fn launch_with_server(root:&Path,dir:&Path,ram:u32,smart_ram:bool,zgc:bool,profile:usize,apply_profile:bool,requested_core:crate::performance::CoreSettings,a:Option<&Account>,mc:&str,use_fabric:bool,use_quilt:bool,forge:bool,neo:bool,active_sessions:usize,background_fps:u32,server:Option<&str>,session_source:Option<&Path>,nested:Option<crate::instances::NestedStage>,mut progress:impl FnMut(&str))->R<Option<std::sync::mpsc::Receiver<crate::guardian::GameExit>>> {let parallel_copy=active_sessions>0;let preparation_started=std::time::Instant::now();if [use_fabric,use_quilt,forge,neo].into_iter().filter(|v|*v).count()>1{return Err("Wybierz tylko jeden modloader".into())}safe_component(mc)?;let mut core=crate::performance::CoreSettings::managed();let recovery_mode=requested_core.safe_mode;core.safe_mode=recovery_mode;core.target_fps=crate::performance::normalize_target(requested_core.target_fps);let core_available=crate::performance::core_supported(mc,use_fabric);if !core_available{core.safe_mode=true;}if a.is_some_and(Account::expired){return Err("Sesja Minecraft wygasła; zaloguj się ponownie".into())}progress("Sprawdzanie konta Minecraft");let c=client()?;if let Some(account)=a{let response=auth_status(c.get("https://api.minecraftservices.com/minecraft/profile").bearer_auth(&account.token).send()?,"Minecraft Java profile")?;let profile:Value=response.json()?;if profile["id"].as_str()!=Some(account.uuid.as_str()){return Err("Minecraft session no longer matches the selected profile. Sign in again.".into())}}progress("Katalog wersji i metadane");fs::create_dir_all(root)?;fs::create_dir_all(dir)?;
  crate::guardian::preflight(root,dir,a.is_some())?;crate::guardian::ensure_game_stopped(dir)?;
  // Public loader metadata is independent of the version JSON and Java.
  // Only start after authentication and preflight. No files are changed by this task.
@@ -926,8 +926,18 @@ if idx["virtual"]==true||idx["map_to_resources"]==true {for (name,obj) in idx["o
  let client_key=if use_fabric&&!recovery_mode{
   crate::instances::FabricClient::key(session_source.unwrap_or(dir),mc,&fabric,game_hash)
  }else{None};
- if parallel_copy&&session_source.is_some()&&client_key.as_ref().and_then(|k|k.install(dir)).is_some(){
-  progress("GRAJ+ · klient Fabric z potwierdzonej sesji");
+ if parallel_copy&&client_key.is_some(){
+  progress("GRAJ+ · sprawdzanie klienta Fabric");
+  if let Some(src)=session_source{
+   if client_key.as_ref().and_then(|k|k.install(dir)).is_some(){
+    progress("GRAJ+ · klient Fabric z potwierdzonej sesji");
+    if let Some(stage)=nested{
+     if let Some(count)=stage.install(src,dir,mc){
+      progress(&format!("VENBU_NESTED {count}"));
+     }
+    }
+   }
+  }
  }
  progress("Uruchamianie procesu Minecraft");let log_path=dir.join("venbu-game.log");if log_path.is_file(){rotate_game_log(&log_path,&dir.join("venbu-game.previous.log"))?;}let log=fs::File::create(&log_path)?;
  let mut log=log;use std::io::Write;writeln!(log,"VENBU_CONTEXT {learning_key}")?;
@@ -977,7 +987,7 @@ fn wait_for_game_window(child:&mut std::process::Child,log_path:&Path,progress:&
    let _=startup_fatal_log(log_path,&mut startup_buffer,&mut seen,progress);
    return Ok(GameStartup::Ready)
   }
-  if last_log_check.elapsed()>=Duration::from_secs(1){last_log_check=Instant::now();if startup_fatal_log(log_path,&mut startup_buffer,&mut seen,progress){
+  if last_log_check.elapsed()>=Duration::from_millis(500){last_log_check=Instant::now();if startup_fatal_log(log_path,&mut startup_buffer,&mut seen,progress){
    progress("Krytyczna awaria wątku gry przed otwarciem okna; zachowywanie logu");
    // Only the freshly spawned child, before a responsive game window exists.
    if let Some(exit)=child.try_wait()?{return Ok(GameStartup::Exited(exit))}
