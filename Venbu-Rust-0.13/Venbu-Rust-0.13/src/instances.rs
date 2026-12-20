@@ -627,3 +627,181 @@ fn fabric_client_requires_same_input_and_never_overwrites(){
  fs::write(src,b"new").unwrap();
  assert_eq!(fs::read(out.path().join(".fabric/remappedJars").join(&key.folder).join("client-intermediary.jar")).unwrap(),b"jar");
 }
+
+// Fabric Loader 0.20.1 uses per-gameDir processedMods. Produce fresh files
+// from declared nested entries only. Never copy executable bytes from a cache.
+type Digests=std::collections::BTreeMap<std::ffi::OsString,[u8;32]>;
+pub struct NestedStage{
+ source:PathBuf,mc:String,dir:tempfile::TempDir,parents:Digests,outputs:Digests,
+}
+const NESTED_MAX:u64=128*1024*1024;
+fn bounded_file(path:&Path,budget:&mut u64)->Option<Vec<u8>>{
+ use io::Read;
+ let m=safe(path).ok()?;
+ if !m.is_file()||m.len()>*budget||m.len()>NESTED_MAX{return None}
+ *budget-=m.len();
+ let mut data=Vec::with_capacity(m.len() as usize);
+ fs::File::open(path).ok()?.take(m.len()+1).read_to_end(&mut data).ok()?;
+ (data.len() as u64==m.len()).then_some(data)
+}
+fn nested_json<R:io::Read+io::Seek>(jar:&mut zip::ZipArchive<R>)->Option<serde_json::Value>{
+ use io::Read;
+ let entry=jar.by_name("fabric.mod.json").ok()?;
+ if entry.size()>512*1024{return None}
+ serde_json::from_reader(entry.take(512*1024)).ok()
+}
+// Match the standard filename for simple mod IDs and friendly versions.
+// Unsupported names are left to the loader, including names needing sanitization.
+fn nested_name(data:&[u8],crc:u32)->Option<String>{
+ let mut jar=zip::ZipArchive::new(io::Cursor::new(data)).ok()?;
+ let json=nested_json(&mut jar)?;
+ let id=json["id"].as_str()?;
+ let v=json["version"].as_str()?;
+ if id.is_empty()||v.is_empty()||!id.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||matches!(b,b'_'|b'-'))
+  ||!v.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'_'|b'.'|b'-'|b'+')){return None}
+ Some(loader_filename(id,v,crc,data.len() as u64))
+}
+fn loader_filename(id:&str,v:&str,crc:u32,size:u64)->String{
+ // Fabric ModCandidateImpl.getDefaultFileName uses the MurmurHash3 finalizer.
+ let mut x=((crc as u64)<<32)|size;
+ x=(x^(x>>33)).wrapping_mul(0xff51afd7ed558ccd);
+ x=(x^(x>>33)).wrapping_mul(0xc4ceb9fe1a85ec53);
+ x^=x>>33;
+ let name=format!("{id}-{v}-{x:x}.jar");
+ if name.len()>64{format!("{}{}",&name[..32],&name[name.len()-32..])}else{name}
+}
+impl NestedStage{
+ pub fn prepare(source:&Path,root:&Path,mc:&str)->Option<Self>{
+  if crate::guardian::free_space(root).ok()?<1024*1024*1024{return None}
+  Self::build(source,root,mc)
+ }
+ fn build(source:&Path,root:&Path,mc:&str)->Option<Self>{
+  use io::Read;
+  let source=source.canonicalize().ok()?;
+  let mods=source.join("mods");
+  let fabric=source.join(".fabric");
+  let processed=fabric.join("processedMods");
+  for path in [&mods,&fabric,&processed]{if !safe(path).ok()?.is_dir(){return None}}
+  let dir=tempfile::Builder::new().prefix("venbu-nested-").tempdir_in(root).ok()?;
+  let mut parents=Digests::new();
+  let mut outputs=Digests::new();
+  let mut remaining=4*NESTED_MAX;
+  let mut unpack=NESTED_MAX;
+  let mut count=0usize;
+  for e in fs::read_dir(&mods).ok()?.take(2048){
+   let e=e.ok()?;
+   let parent=e.file_name();
+   if !crate::mod_library::active_name(&parent.to_string_lossy()){continue}
+   let Some(data)=bounded_file(&e.path(),&mut remaining) else{continue};
+   let Ok(mut jar)=zip::ZipArchive::new(io::Cursor::new(&data)) else{continue};
+   let Some(json)=nested_json(&mut jar) else{continue};
+   let Some(jars)=json["jars"].as_array() else{continue};
+   let before=outputs.len();
+   for value in jars{
+    count+=1;if count>1024{return None}
+    let Some(name)=value["file"].as_str().filter(|n|n.ends_with(".jar")) else{continue};
+    let Ok(entry)=jar.by_name(name) else{continue};
+    let size=entry.size();
+    if size==0||size>unpack||size>32*1024*1024{continue}
+    unpack-=size;
+    let crc=entry.crc32();
+    let mut bytes=Vec::with_capacity(size as usize);
+    if entry.take(size+1).read_to_end(&mut bytes).ok()? as u64!=size{return None}
+    let Some(filename)=nested_name(&bytes,crc) else{continue};
+    if !safe(&processed.join(&filename)).is_ok_and(|m|m.is_file()&&m.len()==size){continue}
+    let key=std::ffi::OsString::from(filename);
+    let digest=FabricClient::digest(&bytes);
+    if let Some(old)=outputs.get(&key){if *old!=digest{return None}continue}
+    let mut out=fs::OpenOptions::new().write(true).create_new(true).open(dir.path().join(&key)).ok()?;
+    io::Write::write_all(&mut out,&bytes).ok()?;
+    outputs.insert(key,digest);
+   }
+   if outputs.len()!=before{parents.insert(parent,FabricClient::digest(&data));}
+  }
+  if outputs.is_empty(){return None}
+  Some(Self{source,mc:mc.into(),dir,parents,outputs})
+ }
+ fn check(base:&Path,expected:&Digests,mut budget:u64)->Option<()>{
+  if !safe(base).ok()?.is_dir(){return None}
+  for (name,hash) in expected{
+   if FabricClient::digest(&bounded_file(&base.join(name),&mut budget)?)!=*hash{return None}
+  }
+  Some(())
+ }
+ pub fn install(self,source:&Path,dest:&Path,mc:&str)->Option<usize>{
+  if self.source!=source.canonicalize().ok()?||self.mc!=mc{return None}
+  let fabric=dest.join(".fabric");
+  if !safe(&fabric).ok()?.is_dir(){return None}
+  let target=fabric.join("processedMods");
+  if exists_checked(&target).ok()?{return None}
+  Self::check(&dest.join("mods"),&self.parents,4*NESTED_MAX)?;
+  Self::check(self.dir.path(),&self.outputs,NESTED_MAX)?;
+  let mut n=0;
+  for entry in fs::read_dir(self.dir.path()).ok()?{
+   if !self.outputs.contains_key(&entry.ok()?.file_name()){return None}
+   n+=1;
+  }
+  if n!=self.outputs.len(){return None}
+  fs::rename(self.dir.path(),target).ok()?;
+  Some(n)
+ }
+}
+
+#[cfg(test)]
+mod nested_tests{
+ use super::*;
+ fn archive(meta:&str,child:Option<&[u8]>)->Vec<u8>{
+  use io::Write;
+  let mut z=zip::ZipWriter::new(io::Cursor::new(Vec::new()));
+  let opts=zip::write::SimpleFileOptions::default();
+  z.start_file("fabric.mod.json",opts).unwrap();
+  z.write_all(meta.as_bytes()).unwrap();
+  if let Some(data)=child{z.start_file("META-INF/jars/lib.jar",opts).unwrap();z.write_all(data).unwrap();}
+  z.finish().unwrap().into_inner()
+ }
+ #[test]
+ fn nested_stage_only_uses_declared_bytes_and_checks_both_sides(){
+  let t=tempfile::tempdir().unwrap();
+  let src=t.path().join("game");let dst=t.path().join("session");
+  for d in [&src,&dst]{fs::create_dir_all(d.join("mods")).unwrap();fs::create_dir(d.join(".fabric")).unwrap();}
+  let processed=src.join(".fabric/processedMods");
+  fs::create_dir(&processed).unwrap();
+  let child=archive(r#"{"id":"test_lib","version":"0.1+mc"}"#,None);
+  let parent=archive(r#"{"id":"test","version":"1","jars":[{"file":"META-INF/jars/lib.jar"}]}"#,Some(&child));
+  let mut jar=zip::ZipArchive::new(io::Cursor::new(&parent)).unwrap();
+  let crc=jar.by_name("META-INF/jars/lib.jar").unwrap().crc32();
+  let file=nested_name(&child,crc).unwrap();
+  fs::write(processed.join(&file),vec![0u8;child.len()]).unwrap();
+  fs::write(processed.join("unrelated.jar"),b"extra").unwrap();
+  fs::write(src.join("mods/test.jar"),&parent).unwrap();
+  let make=||NestedStage::build(&src,t.path(),"1.21.4").unwrap();
+  assert!(make().install(&src,&dst,"1.21.4").is_none());
+  fs::write(dst.join("mods/test.jar"),b"changed").unwrap();
+  assert!(make().install(&src,&dst,"1.21.4").is_none());
+  fs::write(dst.join("mods/test.jar"),&parent).unwrap();
+  assert!(make().install(&src,&dst,"1.21.3").is_none());
+  let stage=make();
+  fs::write(stage.dir.path().join(&file),b"bad").unwrap();
+  assert!(stage.install(&src,&dst,"1.21.4").is_none());
+  let stage=make();
+  fs::write(stage.dir.path().join("injected.jar"),b"extra").unwrap();
+  assert!(stage.install(&src,&dst,"1.21.4").is_none());
+  assert_eq!(make().install(&src,&dst,"1.21.4"),Some(1));
+  assert!(make().install(&src,&dst,"1.21.4").is_none());
+  let out=dst.join(".fabric/processedMods");
+  assert_eq!(fs::read(out.join(file)).unwrap(),child);
+  assert!(!out.join("unrelated.jar").exists());
+ }
+ #[test]
+ fn loader_filename_matches_fabric_layout(){
+  assert_eq!(loader_filename("example","1.0",0x12345678,1000),"example-1.0-1479b26f959b84cb.jar");
+  let long=loader_filename(&"a".repeat(48),"2.1",0x12345678,1000);
+  assert_eq!(long.len(),64);assert!(long.ends_with("-2.1-1479b26f959b84cb.jar"));
+ }
+ #[test]
+ fn unsupported_nested_names_are_left_to_fabric(){
+  assert!(nested_name(&archive(r#"{"id":"../x","version":"1"}"#,None),0).is_none());
+  assert!(nested_name(&archive(r#"{"id":"abc","version":"../../x"}"#,None),0).is_none());
+  assert!(nested_name(b"not a jar",0).is_none());
+ }
+}
