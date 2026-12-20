@@ -194,3 +194,46 @@ pub fn session_workers(cpus:usize,jobs:usize,free:u32,active:usize)->usize{
  assert!(session_workers(24,100,20,1)<=6);
  assert_eq!(session_workers(12,100,8,0),launch_workers(12,100,8));
 }
+
+pub fn concurrent_gc_workers(major:u64,cpus:usize,ram:u32,active:usize)->Option<usize>{
+ if major<21||active==0||cpus<8{return None}
+ let fair=cpus/(1+active.min(7));
+ Some(fair.clamp(2,(ram as usize*2).clamp(4,12)))
+}
+pub fn renderer_overlaps(rows:&[crate::mod_library::ModFile],dir:&Path)->Vec<String>{
+ let ids=rows.iter().filter(|r|r.enabled&&crate::mod_library::is_root_mod(dir,r))
+  .flat_map(|r|r.ids.iter().map(String::as_str)).collect::<std::collections::BTreeSet<_>>();
+ overlaps(&ids)
+}
+fn overlaps(ids:&std::collections::BTreeSet<&str>)->Vec<String>{
+ let mut out=Vec::new();
+ for family in [&["sodium","embeddium","rubidium","optifine","optifabric"][..],&["iris","oculus"][..],&["lithium","radium"][..]]{
+  let present=family.iter().copied().filter(|id|ids.contains(id)).collect::<Vec<_>>();
+  if present.len()>1&&present!=["optifine","optifabric"]{out.push(present.join(" + "));}
+ }
+ out
+}
+#[test]
+fn parallel_budget_and_overlapping_renderers(){
+ assert_eq!(concurrent_gc_workers(21,28,4,1),Some(8));
+ assert_eq!(concurrent_gc_workers(21,28,4,4),Some(5));
+ assert_eq!(concurrent_gc_workers(21,28,4,0),None);
+ assert_eq!(concurrent_gc_workers(17,16,6,1),None);
+ assert!(overlaps(&["iris","sodium","lithium"].into_iter().collect()).is_empty());
+ assert_eq!(overlaps(&["embeddium","sodium"].into_iter().collect()),["sodium + embeddium"]);
+}
+
+pub fn live_limit(total:u32,available:u32,limit:u32,smart:bool,active:usize)->u32{
+ let base=session_limit(total,available,limit,smart,active);
+ if !smart||active==0{return base}
+ let reserved=crate::guardian::live().iter().fold(0u32,|n,v|n.saturating_add(v.heap_gib));
+ remaining_heap(total,base,reserved)
+}
+fn remaining_heap(total:u32,limit:u32,reserved:u32)->u32{
+ limit.min(total.saturating_sub((total/8).clamp(3,8)).saturating_sub(reserved).max(2))
+}
+#[test]fn honors_existing_heap_budgets(){
+ assert_eq!(remaining_heap(32,12,20),8);
+ assert_eq!(remaining_heap(16,6,6),6);
+ assert_eq!(remaining_heap(8,4,8),2);
+}
