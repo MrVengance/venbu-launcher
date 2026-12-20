@@ -3,6 +3,10 @@ import pl.venbu.core.ModulePolicy;
 public class CoordinatorTest {
  private static void expect(boolean v){if(!v)throw new AssertionError();}
  public static void main(String[] args){
+  long fast=pl.venbu.core.WorkBudget.nanos(180,4,8,false);
+  long slow=pl.venbu.core.WorkBudget.nanos(180,16,8,false);
+  expect(fast>slow&&slow>pl.venbu.core.WorkBudget.nanos(180,16,8,true));
+  expect(pl.venbu.core.WorkBudget.nanos(360,100,12,true)>=250000);
   var c=new PerformanceCoordinator();
   for(int i=0;i<3;i++)c.update(70,20,90,3,.01,0,3000,100,1000,120);
   expect(c.kind()==PerformanceCoordinator.CPU);
