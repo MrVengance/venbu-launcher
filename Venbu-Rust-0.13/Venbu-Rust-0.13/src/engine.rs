@@ -915,13 +915,22 @@ std::thread::scope(|scope|->R<()>{
 if idx["virtual"]==true||idx["map_to_resources"]==true {for (name,obj) in idx["objects"].as_object().ok_or("Assets missing")? {let rel=Path::new(name);if rel.components().any(|c|!matches!(c,std::path::Component::Normal(_))){return Err("Invalid asset path".into())}let h=s(&obj["hash"])?;let from=assets.join("objects").join(&h[..2]).join(h);for folder in [if idx["virtual"]==true{Some(assets.join("virtual").join(id))}else{None},if idx["map_to_resources"]==true{Some(dir.join("resources"))}else{None}].into_iter().flatten(){let to=folder.join(rel);if !to.exists(){fs::create_dir_all(to.parent().ok_or("asset parent")?)?;fs::copy(&from,to)?;}}}}// Repair validates/downloads official files without launching or touching game options/mods.
  let Some(a)=a else{progress("Sprawdzanie plików zakończone");return Ok(None)};
  if a.expired(){return Err("Sesja Minecraft wygasła; zaloguj się ponownie".into())}
- progress("Przygotowanie instancji i ustawień");let java=runtime;if core_available {progress("Weryfikacja obowiązkowego Venbu Core");install_core(dir,mc)?;}else if use_fabric||use_quilt||forge||neo{retire_other_core(dir,None)?;}if apply_profile&&!recovery_mode&&["1.20.6","1.21","1.21.1","1.21.2","1.21.3","1.21.4"].contains(&mc){optimize(dir,profile)?;}let classpath=std::env::join_paths(cp)?.to_string_lossy().into_owned();let vars:HashMap<&str,String>=HashMap::from([("natives_directory",natives.display().to_string()),("launcher_name","Venbu Launcher".into()),("launcher_version",env!("CARGO_PKG_VERSION").into()),("classpath",classpath),("auth_player_name",a.name.clone()),("version_name",fabric["id"].as_str().unwrap_or(mc).into()),("game_directory",dir.display().to_string()),("assets_root",assets.display().to_string()),("assets_index_name",id.into()),("auth_uuid",a.uuid.clone()),("auth_access_token",a.token.clone()),("clientid",String::new()),("auth_xuid",String::new()),("user_type","msa".into()),("version_type",entry["type"].as_str().unwrap_or("release").into()),("auth_session",format!("token:{}:{}",a.token,a.uuid)),("user_properties","{}".into()),("game_assets",if idx["virtual"]==true{assets.join("virtual").join(id).display().to_string()}else{assets.display().to_string()}),("library_directory",libs.display().to_string()),("classpath_separator",";".into())]);let expand=|x:String|expand_argument(&x,&vars);let(total,available)=crate::performance::memory();if available<4{return Err("Za mało dostępnej pamięci RAM (minimum 4 GB przed startem)".into())}let limit=crate::performance::session_limit(total,available,ram,smart_ram,active_sessions);let context_files=context_mods(dir);let plan=crate::performance::configured_plan(total,available,context_files.len(),limit,smart_ram,zgc);let learning_key=core_context(dir,context_files,mc,&fabric,profile,plan.ram,major,core);
+ progress("Przygotowanie instancji i ustawień");let java=runtime;if core_available {progress("Weryfikacja obowiązkowego Venbu Core");install_core(dir,mc)?;}else if use_fabric||use_quilt||forge||neo{retire_other_core(dir,None)?;}let mut video_guard=None;if apply_profile&&!recovery_mode&&["1.20.6","1.21","1.21.1","1.21.2","1.21.3","1.21.4"].contains(&mc){
+ let before=read_options(&dir.join("options.txt")).ok();
+ optimize(dir,profile)?;
+ if let Some(before)=before{video_guard=VideoGuard::capture(dir,before,profile);}
+ }let classpath=std::env::join_paths(cp)?.to_string_lossy().into_owned();let vars:HashMap<&str,String>=HashMap::from([("natives_directory",natives.display().to_string()),("launcher_name","Venbu Launcher".into()),("launcher_version",env!("CARGO_PKG_VERSION").into()),("classpath",classpath),("auth_player_name",a.name.clone()),("version_name",fabric["id"].as_str().unwrap_or(mc).into()),("game_directory",dir.display().to_string()),("assets_root",assets.display().to_string()),("assets_index_name",id.into()),("auth_uuid",a.uuid.clone()),("auth_access_token",a.token.clone()),("clientid",String::new()),("auth_xuid",String::new()),("user_type","msa".into()),("version_type",entry["type"].as_str().unwrap_or("release").into()),("auth_session",format!("token:{}:{}",a.token,a.uuid)),("user_properties","{}".into()),("game_assets",if idx["virtual"]==true{assets.join("virtual").join(id).display().to_string()}else{assets.display().to_string()}),("library_directory",libs.display().to_string()),("classpath_separator",";".into())]);let expand=|x:String|expand_argument(&x,&vars);let(total,available)=crate::performance::memory();if available<4{return Err("Za mało dostępnej pamięci RAM (minimum 4 GB przed startem)".into())}let limit=crate::performance::live_limit(total,available,ram,smart_ram,active_sessions);let context_files=context_mods(dir);let plan=crate::performance::configured_plan(total,available,context_files.len(),limit,smart_ram,zgc);let learning_key=core_context(dir,context_files,mc,&fabric,profile,plan.ram,major,core);
  let use_zgc=!recovery_mode&&(zgc||crate::benchmark::gc_recommendation(&dir.join("venbu-game.log"),&learning_key,major,plan.ram,core.smart_gc&&!core.safe_mode&&core_available));
  let preferred=if core.learn_modules&&!core.safe_mode&&core_available{crate::performance::consensus_from_log(&dir.join("venbu-game.log"),&learning_key)&core.modules}else{0};
  let bg=if core_available&&!core.safe_mode&&matches!(background_fps,15|30|60){background_fps}else{0};
  let mut cap=if core_available&&!core.safe_mode{crate::guardian::CapFile::create(dir,bg).ok()}else{None};
  let mut cmd=Command::new(java);cmd.args(core.flags(profile)).arg(format!("-Dvenbu.preferred={preferred}")).arg(format!("-Dvenbu.backgroundFps={bg}")).arg("-Dvenbu.launcher=true").arg(format!("-Dvenbu.gameVersion={mc}")).arg(format!("-Dvenbu.targetFps={}",core.target_fps));if let Some(file)=&cap{cmd.arg(format!("-Dvenbu.sessionCap={}",file.name()));}
  let universal_arg=if !recovery_mode&&crate::performance::core_tier(mc,use_fabric,major)==crate::performance::CoreTier::Universal{let agent=std::path::absolute(universal_agent(root)?)?;let mut arg=std::ffi::OsString::from("-javaagent:");arg.push(agent);Some(arg)}else{None};cmd.args(universal_arg.iter());
+ if smart_ram&&!recovery_mode&&!use_zgc{
+  if let Some(workers)=crate::performance::concurrent_gc_workers(major,crate::performance::logical_cpus(),plan.ram,active_sessions){
+   cmd.arg(format!("-XX:ParallelGCThreads={workers}"));
+  }
+ }
  cmd.current_dir(dir).arg(format!("-Xms{}G",plan.initial)).arg(format!("-Xmx{}G",plan.ram));cmd.args(crate::performance::jvm_flags(major,use_zgc,plan.ram));if meta["arguments"]["jvm"].is_null(){cmd.arg(format!("-Djava.library.path={}",natives.display())).arg("-cp").arg(vars["classpath"].clone());}for x in args(&meta["arguments"]["jvm"]).into_iter().chain(args(&fabric["arguments"]["jvm"])){let arg=expand(x);if !heap_size_arg(&arg){cmd.arg(arg);}}if let Some(log)=meta["logging"]["client"]["file"].as_object(){let id=log.get("id").and_then(Value::as_str).ok_or("Logging id missing")?;safe_component(id)?;let path=root.join("assets").join("log_configs").join(id);download(&c,s(&meta["logging"]["client"]["file"]["url"])?,&path,meta["logging"]["client"]["file"]["sha1"].as_str().unwrap_or(""))?;if let Some(arg)=meta["logging"]["client"]["argument"].as_str(){cmd.arg(arg.replace("${path}",&path.display().to_string()));}}cmd.arg(s(&fabric["mainClass"])?);let game_args=merged_game_args(&meta,&fabric);for x in game_args{cmd.arg(expand(x));}if let Some(address)=server{crate::servers::parse_address(address)?;if !crate::servers::supports_quickplay(mc){return Err("Quick Play wymaga Minecraft 1.20 lub nowszego".into())}cmd.arg("--quickPlayMultiplayer").arg(address);}if a.expired(){return Err("Minecraft session expired during preparation. Sign in again; downloaded files are preserved.".into())}
  let client_key=if use_fabric&&!recovery_mode{
   crate::instances::FabricClient::key(session_source.unwrap_or(dir),mc,&fabric,game_hash)
@@ -944,16 +953,17 @@ if idx["virtual"]==true||idx["map_to_resources"]==true {for (name,obj) in idx["o
 writeln!(log,"VENBU_GC {}",if use_zgc&&major>=21&&plan.ram>=4{"ZGC"}else{"G1"})?;writeln!(log,"VENBU_STARTUP_SAFE_MODE {recovery_mode}")?;writeln!(log,"VENBU_PREPARATION_MS {}",preparation_started.elapsed().as_millis())?;writeln!(log,"VENBU_HEAP_MIB initial={} max={} smart={smart_ram}",plan.initial*1024,plan.ram*1024)?;log.flush()?;
  quiet_game_command(&mut cmd);
  cmd.stdout(Stdio::from(log.try_clone()?)).stderr(Stdio::from(log));
- let recovery=universal_arg.is_some()||(core_available&&core.recover_start&&!core.safe_mode&&(core.metrics||(profile==0&&core.modules!=0)));
+ let recovery=cmd.get_args().any(|a|a.to_string_lossy().starts_with("-XX:ParallelGCThreads="))||universal_arg.is_some()||(core_available&&core.recover_start&&!core.safe_mode&&(core.metrics||(profile==0&&core.modules!=0)));
  let mut child=cmd.spawn()?;if let Err(e)=crate::guardian::record_game_process(&child,dir){let _=child.kill();let _=child.wait();return Err(e)}progress("Sprawdzanie startu procesu gry");
  match wait_for_game_window(&mut child,&log_path,&mut progress).unwrap_or(GameStartup::Pending){
-  GameStartup::Ready=>{if !parallel_copy{if let Some(key)=client_key{key.confirm();}}},
-  GameStartup::Pending=>{progress("Proces Minecraft nadal działa; nie potwierdzono responsywnego okna. Sesja pozostaje monitorowana.");return Ok(Some(crate::guardian::monitor(child,dir.to_owned(),cap)))},
+  GameStartup::Ready=>{if let Some(g)=video_guard.as_mut(){g.armed=false;}if !parallel_copy{if let Some(key)=client_key{key.confirm();}}},
+  GameStartup::Pending=>{if let Some(g)=video_guard.as_mut(){g.armed=false;}progress("Proces Minecraft nadal działa; nie potwierdzono responsywnego okna. Sesja pozostaje monitorowana.");return Ok(Some(crate::guardian::monitor_with_heap(child,dir.to_owned(),cap,plan.ram)))},
   GameStartup::Exited(exit)=>{
+  if let Some(mut g)=video_guard.take(){g.restore()?;}
   if exit.success()||!recovery||crate::diagnostics::known_loader_resolution_failure(&log_path){return Err(format!("Minecraft zakończył proces podczas startu ({exit}). {} Log: {}",crate::diagnostics::inspect(dir).unwrap_or_default(),log_path.display()).into())}
   let mut safe=core;safe.safe_mode=true;
   cap=None;let mut retry=Command::new(cmd.get_program());retry.current_dir(dir).args(safe.flags(profile)).arg("-Dvenbu.preferred=0");
-  retry.args(crate::performance::jvm_flags(major,false,plan.ram));retry.args(cmd.get_args().skip(core.flags(profile).len()+1).filter(|arg|!arg.to_string_lossy().starts_with("-Dvenbu.sessionCap=")&&!arg.to_string_lossy().starts_with("-Dvenbu.backgroundFps=")&&!matches!(arg.to_str(),Some("-XX:+UseZGC"|"-XX:+ZGenerational"|"-XX:+UseG1GC"))&&universal_arg.as_ref().is_none_or(|owned|*arg!=owned.as_os_str())));drop(cmd);
+  retry.args(crate::performance::jvm_flags(major,false,plan.ram));retry.args(cmd.get_args().skip(core.flags(profile).len()+1).filter(|arg|!arg.to_string_lossy().starts_with("-XX:ParallelGCThreads=")&&!arg.to_string_lossy().starts_with("-Dvenbu.sessionCap=")&&!arg.to_string_lossy().starts_with("-Dvenbu.backgroundFps=")&&!matches!(arg.to_str(),Some("-XX:+UseZGC"|"-XX:+ZGenerational"|"-XX:+UseG1GC"))&&universal_arg.as_ref().is_none_or(|owned|*arg!=owned.as_os_str())));drop(cmd);
   let first_diagnostic=crate::diagnostics::inspect(dir).unwrap_or_default();
   let failed=dir.join(format!("venbu-game.failed-start-{}.log",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()));
   fs::rename(&log_path,&failed)?;
@@ -966,11 +976,11 @@ writeln!(log,"VENBU_GC {}",if use_zgc&&major>=21&&plan.ram>=4{"ZGC"}else{"G1"})?
   match wait_for_game_window(&mut child,&log_path,&mut progress).unwrap_or(GameStartup::Pending){
    GameStartup::Ready=>{},
    GameStartup::Exited(exit)=>return Err(format!("Start w trybie awaryjnym też zakończony ({exit}).\nPierwsza próba: {first_diagnostic}\nPonowna próba: {}\nLogi: {} oraz {}",crate::diagnostics::inspect(dir).unwrap_or_default(),failed.display(),log_path.display()).into()),
-   GameStartup::Pending=>{progress("Tryb awaryjny: proces nadal działa; nie potwierdzono responsywnego okna.");return Ok(Some(crate::guardian::monitor(child,dir.to_owned(),cap)))}
+   GameStartup::Pending=>{progress("Tryb awaryjny: proces nadal działa; nie potwierdzono responsywnego okna.");return Ok(Some(crate::guardian::monitor_with_heap(child,dir.to_owned(),cap,plan.ram)))}
   }
  }
  }
- Ok(Some(crate::guardian::monitor(child,dir.to_owned(),cap)))
+ Ok(Some(crate::guardian::monitor_with_heap(child,dir.to_owned(),cap,plan.ram)))
 }
 fn quiet_game_command(cmd:&mut Command){
  cmd.stdin(Stdio::null());
@@ -1696,6 +1706,7 @@ pub fn warm_fabric(mc:String){
  use std::sync::atomic::Ordering;
  if safe_component(&mc).is_err()||BUSY.swap(true,Ordering::AcqRel){return}
  std::thread::spawn(move||{
+  let _=warm_local_index(&crate::base().join("runtime"),&mc);
   if let Ok(c)=client(){let _=cached_fabric_profile(&c,&mc);}
   BUSY.store(false,Ordering::Release);
  });
@@ -1895,4 +1906,79 @@ fn game_markers_are_private_and_not_repeated(){
   game_markers("Loading 233 mods:\nSpongePowered MIXIN Subsystem\nSetting user: private\nBackend library: LWJGL",&mut seen,&mut |m|events.push(m.to_owned()));
  }
  assert_eq!(events,vec!["VENBU_MARK 1","VENBU_MARK 2","VENBU_MARK 4"]);
+}
+
+fn warm_local_index(root:&Path,mc:&str)->Option<()>{
+ let path=root.join("metadata/version-manifest-v2.json");
+ let meta=plain_meta(&path).ok()?;
+ if !meta.is_file()||meta.len()>MANIFEST_LIMIT as u64{return None}
+ let entry=selected_version(read_limited_json(fs::File::open(path).ok()?,MANIFEST_LIMIT).ok()?,mc).ok()?;
+ let hash=entry["sha1"].as_str()?;
+ if hash.len()!=40||!hash.bytes().all(|b|b.is_ascii_hexdigit()){return None}
+ let json=verified_json_cache(&root.join("metadata").join(format!("{hash}.json")),hash)?;
+ let version:Value=serde_json::from_slice(&json).ok()?;
+ let index=&version["assetIndex"];
+ let id=index["id"].as_str()?;safe_component(id).ok()?;
+ let bytes=verified_json_cache(&root.join("assets/indexes").join(format!("{id}.json")),index["sha1"].as_str()?)?;
+ parsed_assets(bytes,true).ok()?;
+ Some(())
+}
+
+// Only launcher-managed keys are eligible for recovery. No complete game
+// config, secrets, key mappings or server information are saved here.
+const VIDEO_KEYS:[&str;6]=["renderDistance","entityDistanceScaling","particles","graphicsMode","biomeBlendRadius","entityShadows"];
+type VideoValues=std::collections::BTreeMap<String,String>;
+static LAST_VIDEO:std::sync::Mutex<Option<(PathBuf,VideoValues)>>=std::sync::Mutex::new(None);
+fn video_values(text:&str)->VideoValues{
+ text.lines().filter_map(|line|line.split_once(':')).filter(|(k,_)|VIDEO_KEYS.contains(k))
+  .map(|(k,v)|(k.to_owned(),v.to_owned())).collect()
+}
+pub fn remember_clean_video(dir:&Path){
+ if let (Ok(path),Ok(text))=(dir.canonicalize(),read_options(&dir.join("options.txt"))){
+  if let Ok(mut slot)=LAST_VIDEO.lock(){*slot=Some((path,video_values(&text)));}
+ }
+}
+struct VideoGuard{dir:PathBuf,old:VideoValues,applied:VideoValues,armed:bool}
+impl VideoGuard{
+ fn capture(dir:&Path,before:String,profile:usize)->Option<Self>{
+  if profile>=3{return None}
+  let path=dir.canonicalize().ok()?;
+  let applied=video_values(&read_options(&path.join("options.txt")).ok()?);
+  let mut old=video_values(&before);
+  if let Ok(slot)=LAST_VIDEO.lock(){
+   if let Some((_,clean))=slot.as_ref().filter(|(d,_)|d==&path){
+    for k in VIDEO_KEYS{
+     let managed=profile==0||matches!(k,"renderDistance"|"graphicsMode")||(profile==1&&k=="biomeBlendRadius");
+     if managed&&applied.contains_key(k)&&(old.get(k)==applied.get(k)||!old.contains_key(k)){
+      if let Some(value)=clean.get(k){old.insert(k.into(),value.clone());}
+     }
+    }
+   }
+  }
+  (old!=applied).then_some(Self{dir:path,old,applied,armed:true})
+ }
+ fn restore(&mut self)->R<()>{
+  self.armed=false;
+  let text=read_options(&self.dir.join("options.txt"))?;
+  let current=video_values(&text);
+  let restore=VIDEO_KEYS.into_iter().filter(|k|self.old.get(*k)!=self.applied.get(*k)&&current.get(*k)==self.applied.get(*k)).collect::<Vec<_>>();
+  if restore.is_empty(){return Ok(())}
+  let mut lines=text.lines().filter(|line|!line.split_once(':').is_some_and(|(k,_)|restore.contains(&k))).map(str::to_owned).collect::<Vec<_>>();
+  for key in restore{if let Some(value)=self.old.get(key){lines.push(format!("{key}:{value}"));}}
+  write_options(&self.dir,(lines.join("\n")+"\n").as_bytes())
+ }
+}
+impl Drop for VideoGuard{fn drop(&mut self){if self.armed{let _=self.restore();}}}
+#[test]
+fn failed_profile_preserves_manual_changes(){
+ let t=tempfile::tempdir().unwrap();let d=t.path();
+ write_options(d,b"graphicsMode:1\nrenderDistance:16\nkey_key.jump:32\n").unwrap();
+ remember_clean_video(d);
+ let before="renderDistance:16\nkey_key.jump:32\n".to_string();
+ write_options(d,b"graphicsMode:0\nrenderDistance:8\nkey_key.jump:32\n").unwrap();
+ let mut guard=VideoGuard::capture(d,before,0).unwrap();
+ write_options(d,b"graphicsMode:0\nrenderDistance:20\nkey_key.jump:55\n").unwrap();
+ guard.restore().unwrap();
+ let restored=read_options(&d.join("options.txt")).unwrap();
+ assert!(restored.contains("graphicsMode:1")&&restored.contains("renderDistance:20")&&restored.contains("key_key.jump:55"));
 }
