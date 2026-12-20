@@ -37,6 +37,10 @@ pub fn report(dir:&Path)->Result<Report,String>{
  let previous=load(&dir.join("venbu-game.previous.log")).unwrap_or_default();
  let summarize=|d:&[Sample]|format!("{} próbek · {:.1} FPS · 1% low {:.1} · p95 {:.2} ms · heap {:.0} MiB · adaptacja {:.0}%",d.len(),session_fps(d),mean(d,|s|s.low),mean(d,|s|s.p95),mean(d,|s|s.heap),100.*mean(d,|s|if s.level>0.{1.}else{0.}));
  let mut summary=format!("Bieżąca sesja: {}",summarize(&data));
+ let mut lows=data.iter().map(|s|s.low).collect::<Vec<_>>();lows.sort_by(f64::total_cmp);
+ let peak=data.iter().map(|s|s.heap).fold(0.,f64::max);
+ summary.push_str(&format!("\n1% low · mediana okien {:.1} FPS · najsłabsze okno {:.1} FPS · szczyt heap {:.0} MiB",lows[lows.len()/2],lows[0],peak));
+ if let Some(delta)=heap_trend(&data){summary.push_str(&format!("\nMożliwy wyciek pamięci · minima użycia heap w oknach z GC wzrosły o {delta:.0} MiB. Powtórz pomiar w tej samej lokalizacji po załadowaniu świata."));}
  if let Some(ms)=preparation_ms(&dir.join("venbu-game.log")){summary.push_str(&format!("\nLauncher preparation (before JVM start): {:.2} s",ms as f64/1000.));}
  if let Some(max)=data.iter().filter_map(|s|s.max_frame).reduce(f64::max){let stutters:u64=data.iter().filter_map(|s|s.stutters).sum();summary.push_str(&format!("\nSkoki > 2× budżet: {stutters} · najdłuższa klatka: {max:.2} ms (z zachowanych okien)"));}
  if let Some(last)=data.iter().rev().find_map(|s|s.modules){let names=[(1,"cząsteczki"),(2,"cienie"),(4,"chunki"),(8,"encje")].into_iter().filter(|(bit,_)|last&bit!=0).map(|(_,name)|name).collect::<Vec<_>>();summary.push_str(&format!("\nOstatnie aktywne moduły: {}",if names.is_empty(){"brak".into()}else{names.join(", ")}));}
@@ -184,4 +188,46 @@ fn incremental_metrics_handle_partial_lines_and_truncation(){
  fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(b"tick\n").unwrap();
  assert_eq!(tail.update(&path),Some((180.,100.)));assert_eq!(tail.bytes.len(),5);
  fs::write(&path,b"new\n").unwrap();assert_eq!(tail.update(&path),None);
+}
+
+// Compare low water marks across sustained windows with observed GC activity.
+fn heap_trend(data:&[Sample])->Option<f64>{
+ let rows=&data[data.len().saturating_sub(240)..];
+ if rows.len()<48||rows.iter().filter_map(|s|s.nanos).sum::<f64>()<180e9{return None}
+ let mut floors=Vec::new();
+ for i in 0..4{
+  let block=&rows[i*rows.len()/4..(i+1)*rows.len()/4];
+  let values=block.iter().filter(|s|s.gc>0.).map(|s|s.heap).collect::<Vec<_>>();
+  if values.len()<3{return None}
+  floors.push(values.into_iter().reduce(f64::min)?);
+ }
+ let delta=floors[3]-floors[0];
+ (delta>=512.&&delta>=floors[0]*0.35&&floors.windows(2).all(|p|p[1]-p[0]>=64.)).then_some(delta)
+}
+pub fn startup_mods(dir:&Path)->Vec<(String,u32,u32)>{
+ let path=dir.join("venbu-game.log");
+ if !crate::mod_library::plain(&path).is_ok_and(|m|m.is_file()){return vec![]}
+ let mut data=Vec::new();
+ if fs::File::open(path).and_then(|f|f.take(4*1024*1024).read_to_end(&mut data)).is_err(){return vec![]}
+ startup_rows(&String::from_utf8_lossy(&data))
+}
+fn startup_rows(log:&str)->Vec<(String,u32,u32)>{
+ let mut out:Vec<_>=log.lines().filter_map(|line|{
+  let mut fields=line.strip_prefix("VENBU_START_MOD ")?.split_ascii_whitespace();
+  let name=fields.next()?;
+  if !(2..=64).contains(&name.len())||!name.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||matches!(b,b'_'|b'-')){return None}
+  let count=fields.next()?.parse::<u32>().ok()?;let total=fields.next()?.parse::<u32>().ok()?;
+  (fields.next().is_none()&&count>=2&&count<=total&&total<=300).then(||(name.to_owned(),count,total))
+ }).take(64).collect();
+ out.sort_by_key(|r|std::cmp::Reverse(r.1));out.truncate(5);out
+}
+#[test]
+fn startup_fields_and_memory_signal(){
+ assert_eq!(startup_rows("VENBU_START_MOD good_mod 5 20\nVENBU_START_MOD bad/path 3 4\nVENBU_START_MOD invalid 5 1"),vec![("good_mod".to_owned(),5,20)]);
+ let s=sample("VENBU_METRICS fps=100 p95_ms=10 low1_fps=90 low01_fps=70 heap_mib=650 gc_ms=4 target=100 level=0 window_ns=4000000000").unwrap();
+ let mut rows=vec![s;60];assert!(heap_trend(&rows).is_none());
+ for(i,s)in rows.iter_mut().enumerate(){s.heap+=i as f64*15.;}
+ assert!(heap_trend(&rows).is_some());
+ for s in &mut rows{s.gc=0.;}
+ assert!(heap_trend(&rows).is_none());
 }
