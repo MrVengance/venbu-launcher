@@ -53,17 +53,20 @@ impl CapFile{
  assert_eq!(fs::read(b.file.path()).unwrap(),vec![15u8]);
 }
 pub enum Action{Window(bool),Limit(u32)}
-pub fn monitor(mut child:Child,dir:PathBuf,mut cap:Option<CapFile>)->std::sync::mpsc::Receiver<GameExit>{
+pub fn monitor(child:Child,dir:PathBuf,cap:Option<CapFile>)->std::sync::mpsc::Receiver<GameExit>{
+ monitor_with_heap(child,dir,cap,0)
+}
+pub fn monitor_with_heap(mut child:Child,dir:PathBuf,mut cap:Option<CapFile>,heap_gib:u32)->std::sync::mpsc::Receiver<GameExit>{
  let(tx,rx)=std::sync::mpsc::channel();
  let (send,commands)=std::sync::mpsc::sync_channel(2);
- let item=Live{cap:cap.as_ref().map(|f|f.value),sample:None,pid:child.id(),dir:dir.clone(),since:Instant::now(),send};
+ let item=Live{heap_gib,cap:cap.as_ref().map(|f|f.value),sample:None,pid:child.id(),dir:dir.clone(),since:Instant::now(),send};
  if let Ok(mut list)=LIVE.lock(){list.push(item);}
  std::thread::spawn(move||{
   let log=dir.join("venbu-game.log");let mut tail=crate::benchmark::SampleTail::default();let mut sampled_len=None;let mut last_len=None;let mut unchanged=Instant::now();let mut warned=false;
   let _=write_status(&dir,"Game process running");
   let pid=child.id();let mut hung=false;let mut next_diagnostic=Instant::now();
   loop{
-   match child.try_wait(){Ok(Some(code))=>{let _=clear_exited_game(&child,&dir);if code.success(){let _=record_clean_session(&dir,&log);}let _=write_status(&dir,if code.success(){"Game exited normally"}else{"Game exited with an error. Check diagnostics."});let _=tx.send(Ok(code.success()));break},Err(e)=>{let _=tx.send(Err(e.to_string()));break},_=>{}}
+   match child.try_wait(){Ok(Some(code))=>{let _=clear_exited_game(&child,&dir);if code.success()&&record_clean_session(&dir,&log).is_ok(){crate::engine::remember_clean_video(&dir);}let _=write_status(&dir,if code.success(){"Game exited normally"}else{"Game exited with an error. Check diagnostics."});let _=tx.send(Ok(code.success()));break},Err(e)=>{let _=tx.send(Err(e.to_string()));break},_=>{}}
 
    if Instant::now()>=next_diagnostic{next_diagnostic=Instant::now()+Duration::from_secs(5);
    let len=fs::metadata(&log).ok().map(|m|m.len());
@@ -104,7 +107,7 @@ pub fn report(runtime:&Path,instance:&Path)->R<String>{
 // A Java process alone is not proof of game startup. Require its visible,
  // responsive LWJGL/GLFW window (not a Windows Terminal or console window).
 #[derive(Clone)]
-pub struct Live{pub cap:Option<u32>,pub sample:Option<(f64,f64)>,pub pid:u32,pub dir:PathBuf,pub since:Instant,pub send:std::sync::mpsc::SyncSender<Action>}
+pub struct Live{pub heap_gib:u32,pub cap:Option<u32>,pub sample:Option<(f64,f64)>,pub pid:u32,pub dir:PathBuf,pub since:Instant,pub send:std::sync::mpsc::SyncSender<Action>}
 static LIVE:std::sync::Mutex<Vec<Live>>=std::sync::Mutex::new(Vec::new());
 static LAST_VIEW:std::sync::Mutex<Option<Instant>>=std::sync::Mutex::new(None);
 fn metrics_requested()->bool{
