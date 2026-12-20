@@ -224,7 +224,10 @@ pub fn clone_for_play(source:&Path,root:&Path,include_disabled:bool)->R<PathBuf>
 pub fn clone_session(source:&Path,root:&Path,include_disabled:bool,light:bool)->R<PathBuf>{
  clone_session_timed(source,root,include_disabled,light,|_|{})
 }
-pub fn clone_session_timed(source:&Path,root:&Path,include_disabled:bool,light:bool,mut completed:impl FnMut(&'static str))->R<PathBuf>{
+pub fn clone_session_timed(source:&Path,root:&Path,include_disabled:bool,light:bool,completed:impl FnMut(&'static str))->R<PathBuf>{
+ clone_prepared(source,root,include_disabled,light,None,completed)
+}
+pub fn clone_prepared(source:&Path,root:&Path,include_disabled:bool,light:bool,prepared:Option<std::sync::mpsc::Receiver<PackStage>>,mut completed:impl FnMut(&'static str))->R<PathBuf>{
  if !safe(source)?.is_dir(){return Err(invalid("Nieprawidłowa instancja źródłowa"))}
  let source=source.canonicalize()?;
  let root_path=std::path::absolute(root)?;
@@ -239,8 +242,14 @@ pub fn clone_session_timed(source:&Path,root:&Path,include_disabled:bool,light:b
  }
  completed("GRAJ+ · ustawienia");
  if !light{
-  copy_session_packs(&source,stage.path(),&mut files,&mut bytes)?;
-  completed("GRAJ+ · paczki zasobów i shadery");
+  let staged=prepared.and_then(|rx|rx.recv_timeout(std::time::Duration::from_secs(8)).ok());
+  if let Some(p)=staged.filter(|p|p.matches(&source,files,bytes)){
+   p.transfer(stage.path(),&mut files,&mut bytes)?;
+   completed("GRAJ+ · gotowe paczki i shadery");
+  }else{
+   copy_session_packs(&source,stage.path(),&mut files,&mut bytes)?;
+   completed("GRAJ+ · paczki zasobów i shadery");
+  }
  }
  let mods=source.join("mods");
  if exists_checked(&mods)?{
@@ -446,4 +455,175 @@ fn session_pack_timings_and_light_mode(){
    if light{assert!(!p.exists())}else{assert_eq!(fs::read(p).unwrap(),vec![42u8;4*1024*1024]);}
   }
  }
+}
+
+// A single disposable copy. No hard links, no shared writable game files.
+#[derive(PartialEq,Debug,Default)]
+struct PackIndex {
+ entries:std::collections::BTreeMap<PathBuf,(bool,u64,SystemTime)>,
+ files:usize, bytes:u64,
+}
+impl PackIndex {
+ fn scan(base:&Path)->R<Self>{
+  let mut idx=Self::default();
+  for name in ["resourcepacks","shaderpacks"]{
+   if exists_checked(&base.join(name))?{idx.visit(base,PathBuf::from(name),0)?;}
+  }
+  Ok(idx)
+ }
+ fn visit(&mut self,base:&Path,rel:PathBuf,depth:u8)->R<()>{
+  if depth>40||self.entries.len()>=SNAPSHOT_FILES{return Err(invalid("Pack index limit"))}
+  let path=base.join(&rel);
+  let m=safe(&path)?;
+  self.entries.insert(rel.clone(),(m.is_dir(),m.len(),m.modified()?));
+  if m.is_dir(){
+   for entry in fs::read_dir(path)?{
+    let name=entry?.file_name();
+    if !skip_snapshot_entry(&name.to_string_lossy().to_ascii_lowercase()){
+     self.visit(base,rel.join(name),depth+1)?;
+    }
+   }
+  }else if m.is_file()&&m.len()<=SNAPSHOT_MAX.saturating_sub(self.bytes){
+   self.files+=1;self.bytes+=m.len();
+  }else{return Err(invalid("Invalid pack file"))}
+  Ok(())
+ }
+}
+pub struct PackStage{dir:tempfile::TempDir,source:PathBuf,original:PackIndex,copy:PackIndex}
+impl PackStage {
+ fn build(source:&Path,root:&Path,original:PackIndex)->R<Self>{
+  let dir=tempfile::Builder::new().prefix("venbu-packs-").tempdir_in(root)?;
+  let (mut files,mut bytes)=(0,0);
+  copy_session_packs(source,dir.path(),&mut files,&mut bytes)?;
+  let copy=PackIndex::scan(dir.path())?;
+  if (files,bytes)!=(original.files,original.bytes)||copy.files!=files||copy.bytes!=bytes||
+   !copy.entries.keys().eq(original.entries.keys())||PackIndex::scan(source)?!=original{return Err(invalid("Packs changed"))}
+  Ok(Self{dir,source:source.into(),original,copy})
+ }
+ fn matches(&self,source:&Path,files:usize,bytes:u64)->bool{
+  self.source==source&&files+self.original.files<=SNAPSHOT_FILES&&bytes+self.original.bytes<=SNAPSHOT_MAX
+   &&safe(self.dir.path()).is_ok_and(|m|m.is_dir())
+   &&PackIndex::scan(source).is_ok_and(|i|i==self.original)
+   &&PackIndex::scan(self.dir.path()).is_ok_and(|i|i==self.copy)
+ }
+ fn transfer(self,dest:&Path,files:&mut usize,bytes:&mut u64)->R<()>{
+  for name in ["resourcepacks","shaderpacks"]{
+   if self.copy.entries.contains_key(Path::new(name)){
+    fs::rename(self.dir.path().join(name),dest.join(name))?;
+   }
+  }
+  *files+=self.copy.files;*bytes+=self.copy.bytes;Ok(())
+ }
+}
+pub fn prepare_packs(source:&Path,root:&Path)->Option<PackStage>{
+ if !safe(source).ok()?.is_dir(){return None}
+ let source=source.canonicalize().ok()?;
+ let root=root.canonicalize().ok()?;
+ if root.starts_with(&source)||!safe(&root).ok()?.is_dir(){return None}
+ let index=PackIndex::scan(&source).ok()?;
+ if index.files==0||index.bytes>2*1024*1024*1024||crate::guardian::free_space(&root).ok()?<index.bytes+3*1024*1024*1024{return None}
+ PackStage::build(&source,&root,index).ok()
+}
+#[test]
+fn ready_packs_are_independent_and_stale_copies_are_refused(){
+ let temp=tempfile::tempdir().unwrap();
+ let game=temp.path().join("game");
+ let file=game.join("resourcepacks/custom/pack.mcmeta");
+ fs::create_dir_all(file.parent().unwrap()).unwrap();
+ fs::write(&file,b"one").unwrap();
+ let game=game.canonicalize().unwrap();
+ let make=||PackStage::build(&game,temp.path(),PackIndex::scan(&game).unwrap()).unwrap();
+ let p=make();
+ assert!(p.matches(&game,0,0));
+ assert!(!p.matches(&game,SNAPSHOT_FILES,0));
+ assert!(!p.matches(&game,0,SNAPSHOT_MAX));
+ let(tx,rx)=std::sync::mpsc::channel();tx.send(p).unwrap();
+ let mut labels=Vec::new();
+ let dest=clone_prepared(&game,&temp.path().join("sessions"),false,false,Some(rx),|l|labels.push(l)).unwrap();
+ assert!(labels.contains(&"GRAJ+ · gotowe paczki i shadery"));
+ fs::write(dest.join("resourcepacks/custom/pack.mcmeta"),b"two").unwrap();
+ assert_eq!(fs::read(&file).unwrap(),b"one");
+ let p=make();
+ fs::write(p.dir.path().join("resourcepacks/extra"),b"x").unwrap();
+ assert!(!p.matches(&game,0,0));
+ let p=make();
+ fs::write(&file,b"changed").unwrap();
+ assert!(!p.matches(&game,0,0));
+}
+
+// Only remember a client already used by a confirmed normal Fabric launch.
+// Never carry arbitrary .fabric contents, lock files or processed mods across.
+#[derive(PartialEq,Clone)]
+pub struct FabricClient{source:PathBuf,folder:String,identity:String}
+static CONFIRMED_CLIENT:std::sync::Mutex<Option<(FabricClient,[u8;32])>>=std::sync::Mutex::new(None);
+impl FabricClient {
+ pub fn key(source:&Path,mc:&str,profile:&serde_json::Value,game_hash:&str)->Option<Self>{
+  let loader=profile["libraries"].as_array()?.iter().find_map(|v|v["name"].as_str()?.strip_prefix("net.fabricmc:fabric-loader:"))?;
+  if ![mc,loader].iter().all(|v|!v.is_empty()&&v.bytes().all(|b|b.is_ascii_digit()||b==b'.')){return None}
+  Some(Self{source:source.canonicalize().ok()?,folder:format!("minecraft-{mc}-{loader}"),identity:format!("{game_hash}:{profile}")})
+ }
+ fn read(&self)->Option<Vec<u8>>{
+  let mut path=self.source.clone();
+  for part in [".fabric","remappedJars",self.folder.as_str()]{
+   path.push(part);if !safe(&path).ok()?.is_dir(){return None}
+  }
+  if exists_checked(&path.join("client-intermediary.jar.tmp")).ok()?{return None}
+  path.push("client-intermediary.jar");
+  let m=safe(&path).ok()?;
+  if !m.is_file()||m.len()==0||m.len()>128*1024*1024{return None}
+  let mut bytes=Vec::with_capacity(m.len() as usize);
+  let mut input=io::Read::take(fs::File::open(&path).ok()?,m.len()+1);
+  io::Read::read_to_end(&mut input,&mut bytes).ok()?;
+  if bytes.len() as u64!=m.len()||safe(&path).ok()?.modified().ok()?!=m.modified().ok()?{return None}
+  Some(bytes)
+ }
+ fn digest(data:&[u8])->[u8;32]{use sha2::Digest;sha2::Sha256::digest(data).into()}
+ pub fn confirm(&self){
+  let Some(data)=self.read() else{return};
+  let Ok(mut jar)=zip::ZipArchive::new(io::Cursor::new(&data)) else{return};
+  if jar.by_name("net/minecraft/client/main/Main.class").is_err()||jar.by_name("net/minecraft/class_310.class").is_err(){return}
+  let hash=Self::digest(&data);
+  if let Ok(mut cache)=CONFIRMED_CLIENT.lock(){*cache=Some((self.clone(),hash));}
+ }
+ pub fn install(&self,dest:&Path)->Option<()>{
+  let hash={let cache=CONFIRMED_CLIENT.lock().ok()?;let (key,hash)=cache.as_ref()?;if key!=self{return None}*hash};
+  self.install_verified(dest,hash)
+ }
+ fn install_verified(&self,dest:&Path,hash:[u8;32])->Option<()>{
+  let data=self.read()?;
+  if Self::digest(&data)!=hash{return None}
+  let mut path=dest.to_owned();
+  for part in [".fabric","remappedJars",self.folder.as_str()]{
+   path.push(part);fs::create_dir(&path).ok()?;
+  }
+  let mut tmp=tempfile::NamedTempFile::new_in(&path).ok()?;
+  io::Write::write_all(&mut tmp,&data).ok()?;
+  tmp.persist_noclobber(path.join("client-intermediary.jar")).ok()?;
+  Some(())
+ }
+}
+#[test]
+fn fabric_client_requires_same_input_and_never_overwrites(){
+ let tmp=tempfile::tempdir().unwrap();
+ let profile=serde_json::json!({"libraries":[{"name":"net.fabricmc:fabric-loader:0.20.1"}]});
+ let key=FabricClient::key(tmp.path(),"1.21.4",&profile,"abc").unwrap();
+ assert!(FabricClient::key(tmp.path(),"../x",&profile,"abc").is_none());
+ assert!(Some(&key)!=FabricClient::key(tmp.path(),"1.21.4",&profile,"def").as_ref());
+ let folder=tmp.path().join(".fabric/remappedJars/minecraft-1.21.4-0.20.1");
+ fs::create_dir_all(&folder).unwrap();
+ let src=folder.join("client-intermediary.jar");
+ fs::write(&src,b"jar").unwrap();
+ let out=tempfile::tempdir().unwrap();
+ let hash=FabricClient::digest(b"jar");
+ key.confirm();
+ assert!(key.install(out.path()).is_none());
+ let lock=folder.join("client-intermediary.jar.tmp");
+ fs::write(&lock,b"x").unwrap();
+ assert!(key.install_verified(out.path(),hash).is_none());
+ fs::remove_file(lock).unwrap();
+ assert!(key.install_verified(out.path(),[0;32]).is_none());
+ key.install_verified(out.path(),hash).unwrap();
+ assert!(key.install_verified(out.path(),hash).is_none());
+ fs::write(src,b"new").unwrap();
+ assert_eq!(fs::read(out.path().join(".fabric/remappedJars").join(&key.folder).join("client-intermediary.jar")).unwrap(),b"jar");
 }
