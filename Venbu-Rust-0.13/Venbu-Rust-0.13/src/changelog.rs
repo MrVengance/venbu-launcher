@@ -3,6 +3,9 @@ use super::{App,egui,tr,ui_shell};
 pub const CURRENT:&str=env!("CARGO_PKG_VERSION");
 struct Release{version:&'static str,title:(&'static str,&'static str),notes:&'static [(&'static str,&'static str)]}
 const RELEASES:&[Release]=&[
+ Release{version:"3.3.6",title:("Venbu 3.3.6 — zwykły start gry","Venbu 3.3.6 — standard game launch"),notes:&[
+ ("GRAJ korzysta z aktualnego wyniku weryfikacji paczki FPS z wersji 3.3.5, jeśli pliki i ustawienia są zgodne. Mniej powtórnych zapytań do Modrinth.","PLAY reuses a fresh FPS Pack check from 3.3.5 when files and settings match. Fewer duplicate Modrinth requests."),
+ ("Przygotowanie profilu Fabric zaczyna się wcześniej. Historia startu osobno pokazuje kontrolę konta, aktualizacje modów i odświeżenie paczki FPS.","Fabric profile preparation starts earlier. Launch history separates account checks, mod updates and FPS Pack refreshes.")]},
  Release{version:"3.3.5",title:("Venbu 3.3.5 — przygotowanie gry","Venbu 3.3.5 — launch preparation"),notes:&[
  ("GRAJ i GRAJ+ mogą przygotować indeks zasobów w trakcie sprawdzania bibliotek. Zweryfikowane dane JSON trafiają bezpośrednio do odczytu.","PLAY and PLAY+ can prepare the asset index during library checks. Cached JSON is parsed directly from the verified bytes."),
  ("Przy większych zestawach modów launcher może odczytywać metadane dwóch archiwów jednocześnie.","For larger mod sets, the launcher can read metadata from two archives at once.")]},
