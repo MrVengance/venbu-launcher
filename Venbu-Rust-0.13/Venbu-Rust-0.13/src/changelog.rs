@@ -3,6 +3,11 @@ use super::{App,egui,tr,ui_shell};
 pub const CURRENT:&str=env!("CARGO_PKG_VERSION");
 struct Release{version:&'static str,title:(&'static str,&'static str),notes:&'static [(&'static str,&'static str)]}
 const RELEASES:&[Release]=&[
+ Release{version:"3.4.0",title:("Venbu 3.4.0 — wydajność i stabilność","Venbu 3.4.0 — performance and stability"),notes:&[
+ ("GRAJ+ przygotowuje paczki i osadzone biblioteki równolegle. Smart RAM bierze pod uwagę limity aktywnych gier. Odświeżone czasy startu pokazują medianę i odstępy między etapami.","PLAY+ prepares packs and nested libraries concurrently. Smart RAM accounts for other game heaps. Launch history now shows medians and milestone intervals."),
+ ("Core dostosowuje budżet przesyłania chunków do czasu klatek. Limit FPS w tle obejmuje też menu. Analiza sesji pokazuje próbki modów przy starcie i sygnały wzrostu pamięci.","Core adapts chunk upload budgets to frame times. Background FPS limits also cover menus. Session analysis adds startup mod samples and memory growth signals."),
+ ("Filtrowanie modów po skanowaniu odbywa się w tle. Zminimalizowany launcher pomija rysowanie paneli. Venbu sygnalizuje możliwe konflikty modów i cofa zmiany profilu obrazu po nieudanym starcie.","Initial mod filtering runs off the UI thread. Minimized windows skip panel rendering. Venbu flags possible mod conflicts and rolls back video profile changes after failed startup.")
+ ]},
  Release{version:"3.3.9",title:("Venbu 3.3.9 — biblioteki GRAJ+","Venbu 3.3.9 — PLAY+ libraries"),notes:&[
  ("Po starcie gry Venbu przygotowuje w tle osadzone biblioteki modów Fabric dla kolejnej sesji. Zmiana plików lub brak gotowej kopii pozostawia rozpakowanie loaderowi.","After startup Venbu prepares nested Fabric libraries for the next session. If files change or no copy is ready, the loader handles extraction."),
  ("Czasy GRAJ+ pokazują użycie przygotowanych bibliotek. Etapy w logu są sprawdzane co pół sekundy.","PLAY+ timings indicate library reuse. Log milestones are checked every half second.")
