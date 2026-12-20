@@ -3,6 +3,10 @@ use super::{App,egui,tr,ui_shell};
 pub const CURRENT:&str=env!("CARGO_PKG_VERSION");
 struct Release{version:&'static str,title:(&'static str,&'static str),notes:&'static [(&'static str,&'static str)]}
 const RELEASES:&[Release]=&[
+ Release{version:"3.3.9",title:("Venbu 3.3.9 — biblioteki GRAJ+","Venbu 3.3.9 — PLAY+ libraries"),notes:&[
+ ("Po starcie gry Venbu przygotowuje w tle osadzone biblioteki modów Fabric dla kolejnej sesji. Zmiana plików lub brak gotowej kopii pozostawia rozpakowanie loaderowi.","After startup Venbu prepares nested Fabric libraries for the next session. If files change or no copy is ready, the loader handles extraction."),
+ ("Czasy GRAJ+ pokazują użycie przygotowanych bibliotek. Etapy w logu są sprawdzane co pół sekundy.","PLAY+ timings indicate library reuse. Log milestones are checked every half second.")
+ ]},
  Release{version:"3.3.8",title:("Venbu 3.3.8 — szybszy GRAJ+","Venbu 3.3.8 — faster PLAY+"),notes:&[
  ("Po otwarciu gry Venbu przygotowuje w tle osobną kopię paczek i shaderów do 2 GiB, jeśli pozostanie 3 GiB wolnego miejsca. Zmienione paczki są kopiowane od nowa.","After game startup, Venbu prepares a separate copy of packs and shaders up to 2 GiB with 3 GiB of disk space left free. Changed packs are copied again."),
  ("GRAJ+ może użyć sprawdzonej kopii klienta Fabric z tej samej instancji i wersji. Czasy uruchamiania pokazują użyte skróty.","PLAY+ can reuse a verified Fabric client copy from the same instance and version. Launch timings indicate reuse.")
