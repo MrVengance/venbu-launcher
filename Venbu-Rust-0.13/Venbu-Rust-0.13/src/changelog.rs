@@ -4,6 +4,7 @@ pub const CURRENT:&str=env!("CARGO_PKG_VERSION");
 struct Release{version:&'static str,title:(&'static str,&'static str),notes:&'static [(&'static str,&'static str)]}
 const RELEASES:&[Release]=&[
  Release{version:"3.3.6",title:("Venbu 3.3.6 — zwykły start gry","Venbu 3.3.6 — standard game launch"),notes:&[
+ ("Rozwiń czas oczekiwania na okno gry, aby sprawdzić etapy startu. Opcjonalna pamięć klas Javy dla GRAJ wymaga Fabric, Javy 21 i G1.","Launch history shows milestones before the game window. The optional PLAY class cache requires Fabric, Java 21 and G1."),
  ("GRAJ korzysta z aktualnego wyniku weryfikacji paczki FPS z wersji 3.3.5, jeśli pliki i ustawienia są zgodne. Mniej powtórnych zapytań do Modrinth.","PLAY reuses a fresh FPS Pack check from 3.3.5 when files and settings match. Fewer duplicate Modrinth requests."),
  ("Przygotowanie profilu Fabric zaczyna się wcześniej. Historia startu osobno pokazuje kontrolę konta, aktualizacje modów i odświeżenie paczki FPS.","Fabric profile preparation starts earlier. Launch history separates account checks, mod updates and FPS Pack refreshes.")]},
  Release{version:"3.3.5",title:("Venbu 3.3.5 — przygotowanie gry","Venbu 3.3.5 — launch preparation"),notes:&[
