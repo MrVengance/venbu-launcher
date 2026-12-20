@@ -16,6 +16,7 @@ impl State{
 #[derive(Default,Clone)]pub struct Group(Arc<Mutex<State>>);
 fn wake(ctx:&egui::Context){crate::guardian::restore_launcher_window();ctx.request_repaint();}
 impl Group{
+ pub fn hidden(&self)->bool{self.0.lock().unwrap().hidden}
  pub fn active(&self)->usize{self.0.lock().unwrap().active}
  pub fn preparing(&self)->bool{self.0.lock().unwrap().preparing}
  pub fn begin(&self)->bool{self.0.lock().unwrap().begin()}
