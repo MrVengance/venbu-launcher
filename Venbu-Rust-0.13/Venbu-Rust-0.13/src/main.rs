@@ -176,6 +176,7 @@ impl App {
    if !cfg.core.safe_mode&&cfg.instance.is_dir(){match instances::apply_pending_mods(&cfg.instance,&cfg.mc,loader){Ok(n) if n>0=>{let _=tx.send(Event::Status(format!("Applied {n} queued mod changes")));},Ok(_)=>{},Err(e)=>{let _=tx.send(Event::GameStarted(Err(format!("Pending mod changes: {e}. Tools → cancel pending mod changes.")),cfg.instance.clone()));return;}}}
    if cfg.auto_update_mods&&!cfg.core.safe_mode&&(cfg.fabric||cfg.quilt||cfg.forge||cfg.neo)&&cfg.instance.is_dir()&&mod_sets::owned_instance(&cfg.instance,&base()){
     let loader=if cfg.neo{"neoforge"}else if cfg.forge{"forge"}else if cfg.quilt{"quilt"}else{"fabric"};
+    timings.push((phase,phase_start.elapsed()));phase="Aktualizacje modów";phase_start=std::time::Instant::now();
     let _=tx.send(Event::Status("Auto Mod Update: checking compatible ordinary mods…".into()));
     match engine::update_ordinary_mods_recorded(&cfg.instance,&cfg.mc,loader,&mut updated_receipts){
      Ok(message)=>{let _=tx.send(Event::Status(message));}
@@ -185,7 +186,9 @@ impl App {
    let result=engine::launch_with_server(&base().join("runtime"),&cfg.instance,cfg.ram,cfg.smart_ram,cfg.zgc,cfg.profile,cfg.apply_profile_on_launch,cfg.core,Some(&a),&cfg.mc,cfg.fabric,cfg.quilt,cfg.forge,cfg.neo,active_sessions,cfg.background_fps,server.as_deref(),|s|{
     // Only fixed stage names are recorded; no account or raw log values.
     let next=match s{
-     "Katalog wersji i metadane"=>Some("Katalog / autoryzacja"),
+     "Sprawdzanie konta Minecraft"=>Some("Konto Minecraft"),
+     "Katalog wersji i metadane"=>Some("Katalog i metadane"),
+     "Odświeżanie paczki FPS z Modrinth"=>Some("FPS Pack · aktualizacja"),
      "Sprawdzanie Java"=>Some("Java"),
      "Przygotowanie modloadera"=>Some("Modloader"),
      "Sprawdzanie zgodności modów"=>Some("Zgodność modów"),
@@ -206,9 +209,10 @@ impl App {
    });
    timings.push((phase,phase_start.elapsed()));
    let total=started.elapsed();
+   let slowest=timings.iter().max_by_key(|(_,d)|*d).map(|(label,time)|format!("{label} {:.1} s",time.as_secs_f64())).unwrap_or_default();
    let mut details=format!("\n\nFAST LAUNCH · {:.2} s\n",total.as_secs_f64());
    for (name,elapsed) in &timings{details.push_str(&format!("{name}: {:.2} s\n",elapsed.as_secs_f64()));}
-   let r=result.map_err(|e|{let reverted=if updated_receipts.is_empty()||!(stage.starts_with("Sprawdzanie zgodności modów")||stage.starts_with("Sprawdzanie startu procesu gry")||stage.starts_with("Oczekiwanie na okno Minecraft")||stage.starts_with("Krytyczna awaria wątku gry")||stage.starts_with("Ponowny start z wyłączonymi optymalizacjami")){String::new()}else{engine::rollback_recent_updates(&cfg.instance,&cfg.mc,loader,&updated_receipts)};format!("{stage}: {e}{details}\n{reverted}")}).and_then(|watch|watch.map(|rx|{let message=if stage.contains("nie potwierdzono responsywnego okna"){format!("Minecraft: nie potwierdzono responsywnego okna. Proces jest nadal monitorowany.\n{details}")}else{format!("Uruchomiono proces gry · {:.1} s{details}",total.as_secs_f64())};(message,rx,LaunchMeasurement{parallel,mc:cfg.mc.clone(),total,stages:timings,confirmed:!stage.contains("nie potwierdzono responsywnego okna")})}).ok_or_else(||"Nie otrzymano potwierdzenia procesu Minecraft".to_owned()));
+   let r=result.map_err(|e|{let reverted=if updated_receipts.is_empty()||!(stage.starts_with("Sprawdzanie zgodności modów")||stage.starts_with("Sprawdzanie startu procesu gry")||stage.starts_with("Oczekiwanie na okno Minecraft")||stage.starts_with("Krytyczna awaria wątku gry")||stage.starts_with("Ponowny start z wyłączonymi optymalizacjami")){String::new()}else{engine::rollback_recent_updates(&cfg.instance,&cfg.mc,loader,&updated_receipts)};format!("{stage}: {e}{details}\n{reverted}")}).and_then(|watch|watch.map(|rx|{let message=if stage.contains("nie potwierdzono responsywnego okna"){format!("Minecraft: nie potwierdzono responsywnego okna. Proces jest nadal monitorowany.\n{details}")}else{format!("Uruchomiono proces gry · {:.1} s · {slowest}{details}",total.as_secs_f64())};(message,rx,LaunchMeasurement{parallel,mc:cfg.mc.clone(),total,stages:timings,confirmed:!stage.contains("nie potwierdzono responsywnego okna")})}).ok_or_else(||"Nie otrzymano potwierdzenia procesu Minecraft".to_owned()));
    let _=tx.send(Event::GameStarted(r,cfg.instance.clone()));
   });
  }
