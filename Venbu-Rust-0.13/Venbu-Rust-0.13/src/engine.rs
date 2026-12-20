@@ -1907,7 +1907,7 @@ mod normal_play_tests{
 #[test]
 fn app_cds_is_opt_in_and_safe_retry_excludes_archive_options(){
  assert!(cds_eligible(true,21,true,false,false,false));
- for (on,java,fabric,parallel,safe,zgc) in [(false,21,true,false,false,false),(true,17,true,false,false,false),(true,21,false,false,false),(true,21,true,true,false,false),(true,21,true,false,true,false),(true,21,true,false,false,true)]{
+ for (on,java,fabric,parallel,safe,zgc) in [(false,21,true,false,false,false),(true,17,true,false,false,false),(true,21,false,false,false,false),(true,21,true,true,false,false),(true,21,true,false,true,false),(true,21,true,false,false,true)]{
   assert!(!cds_eligible(on,java,fabric,parallel,safe,zgc));
  }
  for arg in ["-Xshare:auto","-XX:+AutoCreateSharedArchive","-XX:SharedArchiveFile=C:/some path/local.jsa"]{assert!(cds_option(std::ffi::OsStr::new(arg)));}
