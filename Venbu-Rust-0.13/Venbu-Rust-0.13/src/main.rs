@@ -104,7 +104,7 @@ impl Config {
 }
 fn base()->PathBuf { std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Venbu") }
 enum Event { GameStarted(Result<(String,mpsc::Receiver<guardian::GameExit>,LaunchMeasurement),String>,PathBuf), UpdateCommitted(Result<String,String>), Status(String), Browser(engine::BrowserLogin), Login(engine::Account), Refreshed(String,Result<engine::Account,engine::RefreshFailure>), Done(Result<String,String>,bool), Installed(Result<PathBuf,String>), Restart(Result<updater::Update,String>) }
-struct App { onboarding: onboarding::Wizard, notifications:notification::History, custom_hero:Option<egui::TextureHandle>, changelog_open:bool,changelog_all:bool,dashboard:dashboard::State, import_result:Option<Result<String,String>>, sessions:sessions::Group, prepared_packs:Option<mpsc::Receiver<instances::PackStage>>,prepared_nested:Option<mpsc::Receiver<instances::NestedStage>>, settings_page:usize, folder_page:usize, sets_page:usize, status_page:usize, install_anchor:Option<Result<updater::InstallAnchor,String>>, update_ack:Option<(String,std::time::Instant)>, accounts:Vec<engine::Account>, login_cancel:Option<std::sync::Arc<std::sync::atomic::AtomicBool>>, login_browser:Option<engine::BrowserLogin>, next_refresh:std::time::Instant, mod_view:Option<std::sync::Arc<mod_library::LibraryView>>, mod_context:Option<PathBuf>, folder_cache:Option<(std::time::Instant,Vec<PathBuf>)>, folder_edit:Option<(PathBuf,String)>, folder_remove:Option<PathBuf>, settings_error:Option<String>, status_open:bool, foreign_repair:Option<PathBuf>, launch_diagnostic:Option<PathBuf>, mod_error:Option<String>, mod_sets:Vec<PathBuf>, mod_search:String, mod_page:usize, mod_section:usize, mod_filter:usize, mod_catalog:mod_catalog::State, repair:repair_ui::State, performance_view:performance_ui::State, sync_bundle:sync_bundle::State, mod_scan:Option<(PathBuf,mpsc::Receiver<Result<Option<(Vec<mod_library::ModFile>,Vec<PathBuf>)>,String>>)>, mod_cache:Option<(PathBuf,std::time::Instant,std::sync::Arc<Vec<mod_library::ModFile>>)>, logo:egui::TextureHandle, hero_art:egui::TextureHandle, grass_art:egui::TextureHandle, versions:Vec<(String,String)>, catalog_rx:Option<mpsc::Receiver<Result<Vec<(String,String)>,String>>>, version_query:String, snapshots:bool, account:Option<engine::Account>, launch_clock:Option<std::time::Instant>,launch_history:std::collections::VecDeque<LaunchMeasurement>,work:Option<mpsc::Receiver<Event>>, cfg:Config, tab:usize, status:String, pending_update:Option<updater::Update>, installed_update:Option<PathBuf>, update_check_rx:Option<mpsc::Receiver<Result<Option<updater::Update>,String>>>, update_notice:String, update_auto_pending:bool, update_busy:bool, rx:Option<mpsc::Receiver<Result<migration::ImportOutcome,String>>>, import_name:Option<String> }
+struct App { onboarding: onboarding::Wizard, notifications:notification::History, custom_hero:Option<egui::TextureHandle>, changelog_open:bool,changelog_all:bool,dashboard:dashboard::State, import_result:Option<Result<String,String>>, sessions:sessions::Group, prepared_packs:Option<mpsc::Receiver<instances::PackStage>>,prepared_nested:Option<mpsc::Receiver<instances::NestedStage>>, settings_page:usize, folder_page:usize, sets_page:usize, status_page:usize, install_anchor:Option<Result<updater::InstallAnchor,String>>, update_ack:Option<(String,std::time::Instant)>, accounts:Vec<engine::Account>, login_cancel:Option<std::sync::Arc<std::sync::atomic::AtomicBool>>, login_browser:Option<engine::BrowserLogin>, next_refresh:std::time::Instant, mod_view:Option<std::sync::Arc<mod_library::LibraryView>>, mod_context:Option<PathBuf>, folder_cache:Option<(std::time::Instant,Vec<PathBuf>)>, folder_edit:Option<(PathBuf,String)>, folder_remove:Option<PathBuf>, settings_error:Option<String>, status_open:bool, foreign_repair:Option<PathBuf>, launch_diagnostic:Option<PathBuf>, mod_error:Option<String>, mod_sets:Vec<PathBuf>, overlaps:Vec<String>, mod_search:String, mod_page:usize, mod_section:usize, mod_filter:usize, mod_catalog:mod_catalog::State, repair:repair_ui::State, performance_view:performance_ui::State, sync_bundle:sync_bundle::State, mod_scan:Option<(PathBuf,mpsc::Receiver<Result<Option<(std::sync::Arc<Vec<mod_library::ModFile>>,Vec<PathBuf>,Vec<String>,std::sync::Arc<mod_library::LibraryView>)>,String>>)>, mod_cache:Option<(PathBuf,std::time::Instant,std::sync::Arc<Vec<mod_library::ModFile>>)>, logo:egui::TextureHandle, hero_art:egui::TextureHandle, grass_art:egui::TextureHandle, versions:Vec<(String,String)>, catalog_rx:Option<mpsc::Receiver<Result<Vec<(String,String)>,String>>>, version_query:String, snapshots:bool, account:Option<engine::Account>, launch_clock:Option<std::time::Instant>,launch_history:std::collections::VecDeque<LaunchMeasurement>,work:Option<mpsc::Receiver<Event>>, cfg:Config, tab:usize, status:String, pending_update:Option<updater::Update>, installed_update:Option<PathBuf>, update_check_rx:Option<mpsc::Receiver<Result<Option<updater::Update>,String>>>, update_notice:String, update_auto_pending:bool, update_busy:bool, rx:Option<mpsc::Receiver<Result<migration::ImportOutcome,String>>>, import_name:Option<String> }
 impl App {
  fn session_idle(&self)->bool{!self.sessions.preparing()&&self.update_ack.is_none()&&!self.update_busy&&self.work.is_none()&&self.rx.is_none()}
  fn import_idle(&self)->bool{self.sessions.active()==0&&self.session_idle()}
@@ -237,8 +237,11 @@ impl App {
    let r=result.map_err(|e|{let reverted=if updated_receipts.is_empty()||!(stage.starts_with("Sprawdzanie zgodności modów")||stage.starts_with("Sprawdzanie startu procesu gry")||stage.starts_with("Oczekiwanie na okno Minecraft")||stage.starts_with("Krytyczna awaria wątku gry")||stage.starts_with("Ponowny start z wyłączonymi optymalizacjami")){String::new()}else{engine::rollback_recent_updates(&cfg.instance,&cfg.mc,loader,&updated_receipts)};format!("{stage}: {e}{details}\n{reverted}")}).and_then(|watch|watch.map(|rx|{let message=if stage.contains("nie potwierdzono responsywnego okna"){format!("{}\n{details}",pending_window_report(&milestones,cfg.language==i18n::Language::Pl))}else{format!("Uruchomiono proces gry · {:.1} s · {slowest}{details}",total.as_secs_f64())};(message,rx,LaunchMeasurement{parallel,mc:cfg.mc.clone(),total,stages:timings,milestones,confirmed:!stage.contains("nie potwierdzono responsywnego okna")})}).ok_or_else(||"Nie otrzymano potwierdzenia procesu Minecraft".to_owned()));
    let confirmed=r.as_ref().is_ok_and(|(_,_,m)|m.confirmed);let warm=confirmed&&!cfg.light_session&&!cfg.core.safe_mode;
    let _=tx.send(Event::GameStarted(r,cfg.instance.clone()));
-   if cfg.fabric&&!cfg.core.safe_mode&&!stage.contains("nie potwierdzono responsywnego okna")&&confirmed{
-    if let Some(batch)=instances::NestedStage::prepare(&original,&base(),&cfg.mc){let _=nested_tx.send(batch);}
+   if cfg.fabric&&!cfg.core.safe_mode&&confirmed{
+    let source=original.clone();let version=cfg.mc.clone();
+    let _=std::thread::Builder::new().name("venbu-mod-prep".into()).spawn(move||{
+     if let Some(batch)=instances::NestedStage::prepare(&source,&base(),&version){let _=nested_tx.send(batch);}
+    });
    }
    if warm{
     if let Some(packs)=instances::prepare_packs(&original,&base()){let _=pack_tx.send(packs);}
@@ -336,7 +339,7 @@ impl App {
     }
 }
 impl eframe::App for App {fn update(&mut self,ctx:&egui::Context,_:&mut eframe::Frame){self.sessions.apply_visibility(ctx);let focused=ctx.input(|i|i.viewport().focused.unwrap_or(true));let poll=performance::poll_interval(focused);i18n::set(self.cfg.language);let size=ctx.screen_rect().size()*ctx.zoom_factor();let fitted=fitted_zoom(self.cfg.ui_zoom,size.x,size.y);if (ctx.zoom_factor()-fitted).abs()>0.01{ctx.set_zoom_factor(fitted);}if ctx.input(|i|i.viewport().close_requested()){if self.update_ack.is_some()||self.update_busy||self.sessions.preparing(){ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);}else if self.sessions.active()>0{ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);self.sessions.hide(ctx,self.cfg.reopen_after_game);}else if self.work.is_none(){self.save();}}if let Some((id,since))=&self.update_ack{if since.elapsed()>=std::time::Duration::from_secs(25){self.update_ack=None;ctx.send_viewport_cmd(egui::ViewportCommand::Close);return;}else if since.elapsed()>=std::time::Duration::from_secs(2){if updater::acknowledge(id).is_ok(){self.update_ack=None;if let Some(anchor)=self.install_anchor.take(){self.update_busy=true;self.status="Trwa trwałe zatwierdzanie aktualizacji…".into();let(tx,rx)=mpsc::channel();self.work=Some(rx);std::thread::spawn(move||{let result=anchor.and_then(|a|updater::commit_installed_update(a).map_err(|e|e.to_string()));let _=tx.send(Event::UpdateCommitted(result));});}}else{ctx.request_repaint_after(std::time::Duration::from_millis(500));}}else{ctx.request_repaint_after(std::time::Duration::from_millis(200));}}if self.update_ack.is_some(){egui::CentralPanel::default().show(ctx,|ui|{ui.heading("Venbu");ui.label(tr("Sprawdzanie gotowości nowej wersji…"));});return;}if let Some(rx)=&self.work { match next_worker_event(rx,ctx){ Ok(Event::GameStarted(result,launch_dir))=>{self.launch_clock=None;
- self.work=None;self.mod_view=None;self.mod_sets.clear();self.mod_cache=None;self.mod_scan=None;self.mod_error=None;
+ self.work=None;self.mod_view=None;self.mod_sets.clear();self.overlaps.clear();self.mod_cache=None;self.mod_scan=None;self.mod_error=None;
  match result{
  Err(e)=>{self.sessions.failed(ctx);self.status_page=0;self.status_open=true;if e.contains(mod_library::FOREIGN_LAUNCHER_MESSAGE){self.foreign_repair=Some(launch_dir.clone());}self.launch_diagnostic=Some(launch_dir);self.status=e;},
  Ok((message,watch,measurement))=>{
@@ -348,10 +351,16 @@ impl eframe::App for App {fn update(&mut self,ctx:&egui::Context,_:&mut eframe::
   self.sessions.register(ctx,launch_dir,watch,self.cfg.close&&self.settings_error.is_none()&&!pending,self.cfg.reopen_after_game);
  }
  }
- },Ok(Event::UpdateCommitted(r))=>{self.work=None;self.update_busy=false;match r{Ok(s)=>{self.update_notice=s.clone();self.status=s;},Err(e)=>{let s=format!("Nowa wersja działa, lecz trwała aktualizacja nie została zatwierdzona: {e}. Użyj instalatora tej wersji, aby naprawić skrót.");self.update_notice=s.clone();self.status=s;}}},Ok(Event::Status(s))=>{self.status=s;if self.login_cancel.is_some(){self.login_browser=None;}},Ok(Event::Browser(d))=>{if self.login_cancel.as_ref().is_some_and(|c|!c.load(std::sync::atomic::Ordering::Relaxed)){ctx.open_url(egui::OpenUrl::new_tab(d.url.clone()));self.login_browser=Some(d);self.status="Kontynuuj logowanie w przeglądarce".into();}}, Ok(Event::Restart(r))=>{self.work=None;self.update_busy=false;match r{Ok(version)=>{self.save();if self.settings_error.is_none(){if self.cfg.remember_accounts{if let Err(e)=account_vault::save(&base(),&self.cfg.client_id,&self.accounts){self.status=format!("Nie udało się zabezpieczyć sesji przed aktualizacją: {e}");return;}}match updater::start_supervisor(&version){Ok(())=>ctx.send_viewport_cmd(egui::ViewportCommand::Close),Err(e)=>self.status=e.to_string()}}},Err(e)=>self.status=e}},Ok(Event::Installed(r))=>{self.work=None;self.update_busy=false;self.status=match r{Ok(p)=>{self.installed_update=Some(p.clone());format!("Aktualizacja przygotowana: {}",p.display())},Err(e)=>e};}, Ok(Event::Login(a))=>{let cancelled=self.login_cancel.take().is_some_and(|c|c.load(std::sync::atomic::Ordering::Relaxed));self.login_browser=None;if !cancelled{self.status=format!("{}: {}",tr("Zalogowano"),a.name);self.accounts.retain(|old|old.uuid!=a.uuid&&(!old.expired()||old.renewable()));self.accounts.insert(0,a.clone());self.accounts.truncate(8);self.account=Some(a);self.next_refresh=std::time::Instant::now();self.persist_accounts();}else{self.status="Logowanie anulowane".into();}self.work=None;}, Ok(Event::Refreshed(uuid,result))=>{self.work=None;self.next_refresh=std::time::Instant::now()+std::time::Duration::from_secs(120);if self.account.as_ref().is_some_and(|a|a.uuid==uuid){match result{Ok(a)=>{self.accounts.retain(|old|old.uuid!=uuid);self.accounts.insert(0,a.clone());self.account=Some(a);self.status=tr("Sesja Microsoft odnowiona").into();self.persist_accounts();},Err(engine::RefreshFailure::Reauthenticate)=>{for a in &mut self.accounts{if a.uuid==uuid{a.refresh_token=None;}}if let Some(a)=self.account.as_mut(){a.refresh_token=None;}self.status=tr("Microsoft wymaga ponownego logowania.").into();self.persist_accounts();},Err(engine::RefreshFailure::Temporary)=>{self.status=tr("Nie można teraz odnowić sesji. Venbu spróbuje ponownie.").into();}}}}, Ok(Event::Done(r,launch))=>{self.login_cancel=None;self.login_browser=None;self.mod_view=None;self.mod_sets.clear();self.mod_cache=None;self.mod_scan=None;self.mod_error=None;let ok=r.is_ok();self.status=r.unwrap_or_else(|e|e);self.work=None;if ok&&launch&&self.cfg.close&&self.settings_error.is_none(){ctx.send_viewport_cmd(egui::ViewportCommand::Close);}},Err(mpsc::TryRecvError::Disconnected)=>{self.work=None;self.launch_clock=None;self.sessions.failed(ctx);self.login_cancel=None;self.login_browser=None;self.update_busy=false;self.status="Przerwano operację".into();},Err(_)=>ctx.request_repaint_after(poll)} }
+ },Ok(Event::UpdateCommitted(r))=>{self.work=None;self.update_busy=false;match r{Ok(s)=>{self.update_notice=s.clone();self.status=s;},Err(e)=>{let s=format!("Nowa wersja działa, lecz trwała aktualizacja nie została zatwierdzona: {e}. Użyj instalatora tej wersji, aby naprawić skrót.");self.update_notice=s.clone();self.status=s;}}},Ok(Event::Status(s))=>{self.status=s;if self.login_cancel.is_some(){self.login_browser=None;}},Ok(Event::Browser(d))=>{if self.login_cancel.as_ref().is_some_and(|c|!c.load(std::sync::atomic::Ordering::Relaxed)){ctx.open_url(egui::OpenUrl::new_tab(d.url.clone()));self.login_browser=Some(d);self.status="Kontynuuj logowanie w przeglądarce".into();}}, Ok(Event::Restart(r))=>{self.work=None;self.update_busy=false;match r{Ok(version)=>{self.save();if self.settings_error.is_none(){if self.cfg.remember_accounts{if let Err(e)=account_vault::save(&base(),&self.cfg.client_id,&self.accounts){self.status=format!("Nie udało się zabezpieczyć sesji przed aktualizacją: {e}");return;}}match updater::start_supervisor(&version){Ok(())=>ctx.send_viewport_cmd(egui::ViewportCommand::Close),Err(e)=>self.status=e.to_string()}}},Err(e)=>self.status=e}},Ok(Event::Installed(r))=>{self.work=None;self.update_busy=false;self.status=match r{Ok(p)=>{self.installed_update=Some(p.clone());format!("Aktualizacja przygotowana: {}",p.display())},Err(e)=>e};}, Ok(Event::Login(a))=>{let cancelled=self.login_cancel.take().is_some_and(|c|c.load(std::sync::atomic::Ordering::Relaxed));self.login_browser=None;if !cancelled{self.status=format!("{}: {}",tr("Zalogowano"),a.name);self.accounts.retain(|old|old.uuid!=a.uuid&&(!old.expired()||old.renewable()));self.accounts.insert(0,a.clone());self.accounts.truncate(8);self.account=Some(a);self.next_refresh=std::time::Instant::now();self.persist_accounts();}else{self.status="Logowanie anulowane".into();}self.work=None;}, Ok(Event::Refreshed(uuid,result))=>{self.work=None;self.next_refresh=std::time::Instant::now()+std::time::Duration::from_secs(120);if self.account.as_ref().is_some_and(|a|a.uuid==uuid){match result{Ok(a)=>{self.accounts.retain(|old|old.uuid!=uuid);self.accounts.insert(0,a.clone());self.account=Some(a);self.status=tr("Sesja Microsoft odnowiona").into();self.persist_accounts();},Err(engine::RefreshFailure::Reauthenticate)=>{for a in &mut self.accounts{if a.uuid==uuid{a.refresh_token=None;}}if let Some(a)=self.account.as_mut(){a.refresh_token=None;}self.status=tr("Microsoft wymaga ponownego logowania.").into();self.persist_accounts();},Err(engine::RefreshFailure::Temporary)=>{self.status=tr("Nie można teraz odnowić sesji. Venbu spróbuje ponownie.").into();}}}}, Ok(Event::Done(r,launch))=>{self.login_cancel=None;self.login_browser=None;self.mod_view=None;self.mod_sets.clear();self.overlaps.clear();self.mod_cache=None;self.mod_scan=None;self.mod_error=None;let ok=r.is_ok();self.status=r.unwrap_or_else(|e|e);self.work=None;if ok&&launch&&self.cfg.close&&self.settings_error.is_none(){ctx.send_viewport_cmd(egui::ViewportCommand::Close);}},Err(mpsc::TryRecvError::Disconnected)=>{self.work=None;self.launch_clock=None;self.sessions.failed(ctx);self.login_cancel=None;self.login_browser=None;self.update_busy=false;self.status="Przerwano operację".into();},Err(_)=>ctx.request_repaint_after(poll)} }
 // Keep exit notifications queued while a launch, login or other worker owns the status.
 if self.work.is_none(){if let Some(ended)=select_session_report(self.sessions.drain()){
- if self.sessions.active()==0{self.prepared_packs=None;self.prepared_nested=None;}
+ if self.sessions.active()==0{
+  self.prepared_packs=None;self.prepared_nested=None;
+  static MAINTENANCE:std::sync::Once=std::sync::Once::new();
+  MAINTENANCE.call_once(||{let _=std::thread::Builder::new().name("venbu-cleanup".into()).spawn(||{
+   let _=guardian::clean_partial_cache(&base().join("runtime"));
+  });});
+ }
  let count=self.sessions.active();
  self.status=match ended.result{
   Ok(true)=>{self.launch_diagnostic=None;format!("{} · {}: {count}",tr("Minecraft zakończył grę."),tr("Aktywne sesje"))},
@@ -393,12 +402,12 @@ if let Some(rx)=&self.rx {match rx.try_recv(){
      if cached==&path{*stamp=now;self.mod_error=None;}
     }
    }
-   Ok(Some((rows,sets)))=>{
-    self.mod_view=None;self.mod_error=None;self.mod_sets=sets;
-    self.mod_cache=Some((path,now,std::sync::Arc::new(rows)));
+   Ok(Some((rows,sets,overlaps,view)))=>{
+    self.overlaps=overlaps;self.mod_view=Some(view);self.mod_error=None;self.mod_sets=sets;
+    self.mod_cache=Some((path,now,rows));
    }
    Err(e)=>{
-    self.mod_view=None;self.status=e.clone();self.mod_error=Some(e);self.mod_sets.clear();
+    self.mod_view=None;self.status=e.clone();self.mod_error=Some(e);self.mod_sets.clear();self.overlaps.clear();
     self.mod_cache=Some((path,now,std::sync::Arc::new(vec![])));
    }
   }
@@ -407,8 +416,14 @@ if let Some(rx)=&self.rx {match rx.try_recv(){
  if self.mod_scan.is_some(){ctx.request_repaint_after(poll);}
  self.poll_discovery(ctx);
  self.poll_updates(ctx);
+ // Process all worker events above even while the launcher is minimized.
+ if !focused&&(ctx.input(|i|i.viewport().minimized.unwrap_or(false))||self.sessions.hidden())&&self.work.is_none()&&self.rx.is_none()&&self.update_ack.is_none()&&!self.update_busy{
+  self.mod_view=None;self.mod_cache=None;self.folder_cache=None;self.mod_sets.clear();self.overlaps.clear();
+  ctx.request_repaint_after(std::time::Duration::from_secs(3));
+  return
+ }
  self.update_banner(ctx);
- if self.cfg.warm_start&&self.cfg.fabric&&self.cfg.onboarding_done&&self.work.is_none()&&focused{
+ if self.cfg.warm_start&&self.cfg.fabric&&self.cfg.onboarding_done&&self.work.is_none()&&self.sessions.active()==0&&focused{
   let id=egui::Id::new("warm-fabric-version");
   let warm=ctx.data_mut(|d|{
    if d.get_temp::<String>(id).as_ref()==Some(&self.cfg.mc){false}else{d.insert_temp(id,self.cfg.mc.clone());true}
@@ -439,12 +454,17 @@ impl App{
  let previous=self.mod_cache.as_ref().filter(|(p,_,_)|p==&path&&self.mod_error.is_none()).map(|(_,_,rows)|rows.clone());
  let(tx,rx)=mpsc::channel();
  self.mod_scan=Some((path.clone(),rx));
+ let version=self.cfg.mc.clone();let filter=self.mod_filter;
+ let query=self.mod_search.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
  let wake=ctx.clone();
  std::thread::spawn(move||{
   let result=mod_library::refresh_live(&path,previous.as_deref().map(Vec::as_slice))
    .map(|changed|changed.map(|rows|{
     let sets=mod_sets::folders_from_rows(&path,&rows);
-    (rows,sets)
+    let overlaps=performance::renderer_overlaps(&rows,&path);
+    let rows=std::sync::Arc::new(rows);
+    let view=std::sync::Arc::new(mod_library::LibraryView::current_only(rows.clone(),&path,&query,filter,&version,None));
+    (rows,sets,overlaps,view)
    })).map_err(|e|e.to_string());
   let _=tx.send(result);
   wake.request_repaint();
@@ -456,6 +476,10 @@ impl App{
  let view=self.library_view(&rows,&active_dir);
  let browsing=self.cfg.mc.clone();
  let active_version=true;
+ if !self.overlaps.is_empty()&&self.mod_cache.as_ref().is_some_and(|(p,_,_)|p==&active_dir){
+  let label=if self.cfg.language==i18n::Language::Pl{"Możliwy konflikt optymalizacji"}else{"Possible optimization conflict"};
+  ui.colored_label(ui_shell::GOLD,format!("{label} · {}",self.overlaps.join(" / ")));
+ }
  ui.horizontal(|ui|{
   ui.label(egui::RichText::new(format!("{} / {}",tr("Mody"),&browsing)).size(20.).strong());
   ui.colored_label(theme::accent(ctx),tr("Aktualna wersja"));
@@ -488,7 +512,7 @@ impl App{
  ui.label(tr("Aktywuj zestaw zgodny z wybraną wersją. Pozostałe pliki zachowano, ale nie są wyświetlane."));
  let owned=mod_sets::owned_import(&active_dir,&base().join("imports"));
  if !owned{ui.label(tr("Aby aktywować zestaw, najpierw użyj importu z innego launchera."));}
- let matching=self.mod_sets.clone().into_iter().filter(|p|mod_sets::matches_version(p,&active_dir.join("mods"),&browsing)).collect::<Vec<_>>();let (first,end)=ui_shell::page_range(ui,&mut self.sets_page,matching.len(),5);for choice in matching.into_iter().skip(first).take(end-first){let label=choice.strip_prefix(active_dir.join("mods")).unwrap_or(&choice).display().to_string();if ui.add_enabled(owned&&self.import_idle()&&self.mod_scan.is_none(),egui::Button::new(format!("{}: {label}",tr("Aktywuj")))).clicked(){let dir=active_dir.clone();let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status="Przenoszenie zestawu do aktywnych modów…".into();std::thread::spawn(move||{let r=guardian::ensure_game_stopped(&dir).map_err(|e|e.to_string()).and_then(|_|mod_sets::activate(&dir,&choice,&base().join("imports")).map_err(|e|e.to_string()));let _=tx.send(Event::Done(r,false));});}}
+ let mods_root=active_dir.join("mods");let matching=self.mod_sets.iter().filter(|p|mod_sets::matches_version(p,&mods_root,&browsing)).cloned().collect::<Vec<_>>();let (first,end)=ui_shell::page_range(ui,&mut self.sets_page,matching.len(),5);for choice in matching.into_iter().skip(first).take(end-first){let label=choice.strip_prefix(active_dir.join("mods")).unwrap_or(&choice).display().to_string();if ui.add_enabled(owned&&self.import_idle()&&self.mod_scan.is_none(),egui::Button::new(format!("{}: {label}",tr("Aktywuj")))).clicked(){let dir=active_dir.clone();let(tx,rx)=mpsc::channel();self.work=Some(rx);self.status="Przenoszenie zestawu do aktywnych modów…".into();std::thread::spawn(move||{let r=guardian::ensure_game_stopped(&dir).map_err(|e|e.to_string()).and_then(|_|mod_sets::activate(&dir,&choice,&base().join("imports")).map_err(|e|e.to_string()));let _=tx.send(Event::Done(r,false));});}}
  });}
  ui.add_space(8.);
  let action_width=ui.available_width().min(210.);
@@ -567,7 +591,7 @@ impl App{
      if ui.rect_contains_pointer(ui.min_rect()){help=if pl{"Wyłącz tę opcję, aby pomijać nieaktywne mody przy tworzeniu dodatkowej sesji. Oryginały pozostaną na dysku."}else{"Skip inactive mods when preparing a second session. The original files stay on disk."};}
     });
     changed|=ui_shell::toggle(ui,if pl{"Lekki GRAJ+ · bez paczek i shaderów"}else{"Light PLAY+ · skip packs and shaders"},&mut self.cfg.light_session);
-    changed|=ui_shell::toggle(ui,if pl{"Przygotuj profil Fabric w tle"}else{"Preload Fabric profile"},&mut self.cfg.warm_start);
+    changed|=ui_shell::toggle(ui,if pl{"Przygotuj profil Fabric i lokalny indeks zasobów w tle"}else{"Preload Fabric profile and local asset index"},&mut self.cfg.warm_start);
     ui.small(if pl{"Zmiany dotyczą kolejnego uruchomienia."}else{"Changes apply on the next launch."});
    });
    ui.vertical(|ui|{
@@ -648,7 +672,7 @@ ui.add_space(8.);ui.separator();ui.heading(tr("Wydajność"));centered_control(u
   let view=std::sync::Arc::new(mod_library::LibraryView::current_only(rows.clone(),dir,&query,self.mod_filter,current,groups));
   self.mod_view=Some(view.clone());view
  }
- fn reset_mods(&mut self){self.mod_view=None;self.folder_cache=None;self.mod_sets.clear();self.mod_cache=None;self.mod_scan=None;self.mod_error=None;self.mod_search.clear();self.mod_page=0;self.mod_filter=0;}
+ fn reset_mods(&mut self){self.mod_view=None;self.folder_cache=None;self.mod_sets.clear();self.overlaps.clear();self.mod_cache=None;self.mod_scan=None;self.mod_error=None;self.mod_search.clear();self.mod_page=0;self.mod_filter=0;}
 }
 // Re-running Smart Repair must replace the report, not embed it recursively.
 fn original_launch_error(status:&str)->String{
@@ -686,7 +710,7 @@ fn create_app(ctx:&egui::Context,cfg:Config,accounts:Vec<engine::Account>,status
  let logo=ctx.load_texture("venbu-mark",egui::ColorImage::from_rgba_unmultiplied([96,96],&branding::rgba(96)),egui::TextureOptions::LINEAR);
  let hero_art=hero_artwork::texture(ctx);
  let grass_art=ui_shell::artwork(ctx,"venbu-grass",include_str!("grass-art.b64"),image::ImageFormat::Png);
- let account=accounts.first().cloned();let changelog_open=changelog::should_show(&cfg.last_seen_changelog);App{onboarding:Default::default(),notifications:Default::default(),custom_hero:theme::load_hero(ctx).ok(),changelog_open,changelog_all:false,dashboard:Default::default(),import_result:None,sessions:Default::default(),prepared_packs:None,prepared_nested:None,settings_page:0,folder_page:0,sets_page:0,status_page:0,install_anchor,update_ack:update_ack.map(|id|(id,std::time::Instant::now())),accounts,login_cancel:None,login_browser:None,next_refresh:std::time::Instant::now(),mod_view:None,mod_context:None,folder_cache:None,folder_edit:None,folder_remove:None,settings_error:None,status_open:false,foreign_repair:None,launch_diagnostic:None,mod_error:None,mod_sets:Vec::new(),mod_search:String::new(),mod_page:0,mod_section:0,mod_filter:0,mod_catalog:Default::default(),repair:Default::default(),performance_view:Default::default(),sync_bundle:Default::default(),mod_scan:None,mod_cache:None,logo,hero_art,grass_art,versions:["1.21.4","1.21.3","1.21.2","1.21.1","1.21","1.20.6"].into_iter().map(|v|(v.into(),"release".into())).collect(),catalog_rx:None,version_query:String::new(),snapshots:false,account,launch_clock:None,launch_history:Default::default(),work:None,cfg,tab:0,status,pending_update:None,installed_update:None,update_check_rx:None,update_notice:String::new(),update_auto_pending:false,update_busy:false,rx:None,import_name:None}
+ let account=accounts.first().cloned();let changelog_open=changelog::should_show(&cfg.last_seen_changelog);App{onboarding:Default::default(),notifications:Default::default(),custom_hero:theme::load_hero(ctx).ok(),changelog_open,changelog_all:false,dashboard:Default::default(),import_result:None,sessions:Default::default(),prepared_packs:None,prepared_nested:None,settings_page:0,folder_page:0,sets_page:0,status_page:0,install_anchor,update_ack:update_ack.map(|id|(id,std::time::Instant::now())),accounts,login_cancel:None,login_browser:None,next_refresh:std::time::Instant::now(),mod_view:None,mod_context:None,folder_cache:None,folder_edit:None,folder_remove:None,settings_error:None,status_open:false,foreign_repair:None,launch_diagnostic:None,mod_error:None,mod_sets:Vec::new(),overlaps:Vec::new(),mod_search:String::new(),mod_page:0,mod_section:0,mod_filter:0,mod_catalog:Default::default(),repair:Default::default(),performance_view:Default::default(),sync_bundle:Default::default(),mod_scan:None,mod_cache:None,logo,hero_art,grass_art,versions:["1.21.4","1.21.3","1.21.2","1.21.1","1.21","1.20.6"].into_iter().map(|v|(v.into(),"release".into())).collect(),catalog_rx:None,version_query:String::new(),snapshots:false,account,launch_clock:None,launch_history:Default::default(),work:None,cfg,tab:0,status,pending_update:None,installed_update:None,update_check_rx:None,update_notice:String::new(),update_auto_pending:false,update_busy:false,rx:None,import_name:None}
 }
 fn main()->eframe::Result {let args=std::env::args().skip(1).collect::<Vec<_>>();if args.first().is_some_and(|a|a=="--manual-rollback"){std::process::exit(if updater::manual_rollback().is_ok(){0}else{1})}if args.first().is_some_and(|a|a=="--update-supervisor"){std::process::exit(if updater::supervise(&args[1..]).is_ok(){0}else{1})}let update_ack=if args.len()==2&&args[0]=="--update-child"&&updater::valid_ack(&args[1]){Some(args[1].clone())}else{None};let install_anchor=update_ack.as_ref().map(|_|updater::capture_install_anchor().map_err(|e|e.to_string()));let rolled_back=args.first().is_some_and(|a|a=="--rollback-return");if args.first().is_some_and(|a|a=="--update-persistence-self-test"){std::process::exit(if updater::persistence_self_test().is_ok(){0}else{1})}if std::env::args_os().any(|a|a=="--self-test"){std::process::exit(if selftest::run().is_ok(){0}else{1})}let guard=if update_ack.is_some()||rolled_back{singleton::acquire_ui_for_handover()}else{singleton::acquire()};let Some(_guard)=guard else{return Ok(())};let (mut cfg,notice)=settings::load::<Config>(&base());cfg.normalize();eframe::run_native("Venbu Launcher",eframe::NativeOptions{viewport:egui::ViewportBuilder::default().with_decorations(false).with_resizable(true).with_inner_size([1580.,960.]).with_min_inner_size([1080.,700.]).with_icon(std::sync::Arc::new(egui::IconData{rgba:branding::rgba(64),width:64,height:64})),..Default::default()},Box::new(move|cc|{apply_config_theme(&cc.egui_ctx,&cfg);cc.egui_ctx.set_zoom_factor(cfg.ui_zoom);let (accounts,account_notice)=if cfg.remember_accounts{match account_vault::load(&base(),&cfg.client_id){Ok(a) if a.is_empty()=>(a,Some("Brak ważnej zapisanej sesji Minecraft. Zaloguj się ponownie.".to_owned())),Ok(a)=>(a,None),Err(_)=>(vec![],Some("Nie można odczytać zaszyfrowanej sesji Minecraft. Dane nie zostały usunięte.".to_owned()))}}else{(vec![],None)};let status=if rolled_back{"Przywrócono poprzednią wersję po nieudanej aktualizacji.".into()}else{notice.or(account_notice).unwrap_or_default()};let mut app=create_app(&cc.egui_ctx,cfg,accounts,status,install_anchor,update_ack);singleton::listen(cc.egui_ctx.clone(),app.sessions.clone());app.refresh_catalog();if !rolled_back&&app.update_ack.is_none()&&!distribution::store_managed(){app.check_updates(&cc.egui_ctx);}Ok(Box::new(app))}))}
 
@@ -857,6 +881,20 @@ fn launch_history_panel(ui:&mut egui::Ui,records:&std::collections::VecDeque<Lau
  if records.is_empty(){return}
  ui.collapsing(if pl{"Czasy uruchamiania · GRAJ / GRAJ+"}else{"Launch times · PLAY / PLAY+"},|ui|{
   ui.small(if pl{"Ostatnie starty od otwarcia Venbu. Czas do wykrycia okna gry, bez oczekiwania na wejście do świata."}else{"Launches since opening Venbu. Time to window detection, excluding world entry."});
+  ui.horizontal_wrapped(|ui|{
+   for parallel in [false,true]{
+    let mut times=records.iter().filter(|r|r.parallel==parallel&&r.confirmed&&r.mc==records[0].mc).map(|r|r.total.as_secs_f64()).collect::<Vec<_>>();
+    if times.is_empty(){continue}
+    let latest=times[0];times.sort_by(f64::total_cmp);let n=times.len();
+    let median=(times[n/2]+times[(n-1)/2])*0.5;
+    let mode=if pl{"GRAJ"}else{"PLAY"};let plus=if parallel{"+"}else{""};
+    egui::Frame::new().fill(ui.visuals().faint_bg_color).corner_radius(8).inner_margin(10).show(ui,|ui|{
+     ui.strong(format!("{mode}{plus}   ·   {}",records[0].mc));
+     ui.label(egui::RichText::new(format!("{latest:.2} s")).size(23.).strong().color(ui_shell::GOLD));
+     ui.small(format!("{} {median:.2} s   ·   n = {n}",if pl{"Mediana"}else{"Median"}));
+    });
+   }
+  });
   for (i,row) in records.iter().enumerate(){
    let mode=match(pl,row.parallel){(true,true)=>"GRAJ+",(true,false)=>"GRAJ",(false,true)=>"PLAY+",_=>"PLAY"};
    let title=if row.confirmed{format!("{mode}  ·  {}  ·  {:.2} s",row.mc,row.total.as_secs_f64())}
@@ -868,9 +906,12 @@ fn launch_history_panel(ui:&mut egui::Ui,records:&std::collections::VecDeque<Lau
      ui.add(egui::ProgressBar::new(ratio.clamp(0.,1.)).desired_width(ui.available_width()));
      if matches!(*name,"Okno Minecraft"|"Tryb odzyskiwania")&&!row.milestones.is_empty()&&(*name=="Tryb odzyskiwania"||!row.stages.iter().any(|(n,_)|*n=="Tryb odzyskiwania")){
       ui.small(if pl{"Od startu procesu · przybliżony czas wykrycia w logu"}else{"Since process start · approximate log detection time"});
+      let mut last=0.0f64;
       for &(i,at) in &row.milestones{
        let (_,polish,english)=engine::GAME_MARKERS[i];
-       ui.small(format!("+{:.1} s  ·  {}",at.as_secs_f64(),if pl{polish}else{english}));
+       let now=at.as_secs_f64();
+       ui.small(format!("+{now:.1} s  ·  {}   (Δ {:.1} s)",if pl{polish}else{english},(now-last).max(0.)));
+       last=now;
       }
      }
     }
