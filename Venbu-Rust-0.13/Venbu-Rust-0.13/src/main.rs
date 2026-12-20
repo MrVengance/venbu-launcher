@@ -46,8 +46,8 @@ use std::{path::{Path,PathBuf},process::Command,sync::mpsc};
 const DEFAULT_CLIENT_ID:&str="2f41395c-123b-40c7-bdac-893059b5b223";
 #[derive(Serialize,Deserialize,Clone)]
 #[serde(default)]
-struct Config { reduce_motion:bool, theme:u8, theme_accent:[u8;3], theme_background:[u8;3], auto_update_mods:bool, last_seen_changelog:String, servers:Vec<servers::Server>, isolate_versions:bool, remember_accounts:bool, ui_zoom:f32, onboarding_done:bool, language:i18n::Language, selected_folder:Option<PathBuf>, instances:std::collections::BTreeMap<String,PathBuf>, known_folders:Vec<PathBuf>, folder_names:std::collections::BTreeMap<PathBuf,String>, forgotten_folders:Vec<PathBuf>, mc:String, fabric:bool, quilt:bool, forge:bool, neo:bool, ram:u32, smart_ram:bool,background_fps:u32,copy_disabled:bool,light_session:bool,warm_start:bool,play_cds:bool, zgc:bool, profile:usize, close:bool, reopen_after_game:bool, instance:PathBuf, command:PathBuf, client_id:String, auto_prepare_updates:bool, include_previews:bool, apply_profile_on_launch:bool, core:performance::CoreSettings }
-impl Default for Config { fn default()->Self { Self{reduce_motion:false,theme:0,theme_accent:[255,195,22],theme_background:[17,18,20],auto_update_mods:false,last_seen_changelog:String::new(),servers:vec![],isolate_versions:false,remember_accounts:false,ui_zoom:1.0,onboarding_done:false,language:i18n::Language::default(),selected_folder:None,instances:Default::default(),known_folders:Vec::new(),folder_names:Default::default(),forgotten_folders:Vec::new(),mc:"1.21.4".into(),fabric:true,quilt:false,forge:false,neo:false,ram:4,smart_ram:true,background_fps:30,copy_disabled:false,light_session:false,warm_start:false,play_cds:false,zgc:false,profile:0,close:true,reopen_after_game:true,instance:base().join("instance"),command:PathBuf::new(),client_id:DEFAULT_CLIENT_ID.into(),auto_prepare_updates:false,include_previews:false,apply_profile_on_launch:false,core:Default::default()} } }
+struct Config { reduce_motion:bool, theme:u8, theme_accent:[u8;3], theme_background:[u8;3], auto_update_mods:bool, last_seen_changelog:String, servers:Vec<servers::Server>, isolate_versions:bool, remember_accounts:bool, ui_zoom:f32, onboarding_done:bool, language:i18n::Language, selected_folder:Option<PathBuf>, instances:std::collections::BTreeMap<String,PathBuf>, known_folders:Vec<PathBuf>, folder_names:std::collections::BTreeMap<PathBuf,String>, forgotten_folders:Vec<PathBuf>, mc:String, fabric:bool, quilt:bool, forge:bool, neo:bool, ram:u32, smart_ram:bool,background_fps:u32,copy_disabled:bool,light_session:bool,warm_start:bool, zgc:bool, profile:usize, close:bool, reopen_after_game:bool, instance:PathBuf, command:PathBuf, client_id:String, auto_prepare_updates:bool, include_previews:bool, apply_profile_on_launch:bool, core:performance::CoreSettings }
+impl Default for Config { fn default()->Self { Self{reduce_motion:false,theme:0,theme_accent:[255,195,22],theme_background:[17,18,20],auto_update_mods:false,last_seen_changelog:String::new(),servers:vec![],isolate_versions:false,remember_accounts:false,ui_zoom:1.0,onboarding_done:false,language:i18n::Language::default(),selected_folder:None,instances:Default::default(),known_folders:Vec::new(),folder_names:Default::default(),forgotten_folders:Vec::new(),mc:"1.21.4".into(),fabric:true,quilt:false,forge:false,neo:false,ram:4,smart_ram:true,background_fps:30,copy_disabled:false,light_session:false,warm_start:false,zgc:false,profile:0,close:true,reopen_after_game:true,instance:base().join("instance"),command:PathBuf::new(),client_id:DEFAULT_CLIENT_ID.into(),auto_prepare_updates:false,include_previews:false,apply_profile_on_launch:false,core:Default::default()} } }
 impl Config {
  fn normalize(&mut self){self.theme=self.theme.min(4);self.ui_zoom=if self.ui_zoom.is_finite(){self.ui_zoom.clamp(0.85,1.3)}else{1.0};if self.client_id.trim().is_empty(){self.client_id=DEFAULT_CLIENT_ID.into();}self.ram=self.ram.clamp(2,16);self.profile=self.profile.min(3);self.apply_profile_on_launch=false;self.zgc=false;let recovery=self.core.safe_mode;let target=0;self.core=performance::CoreSettings::managed();self.core.safe_mode=recovery;self.core.target_fps=target;if [self.fabric,self.quilt,self.forge,self.neo].into_iter().filter(|v|*v).count()>1{self.fabric=false;self.quilt=false;self.forge=false;self.neo=false;}if self.mc.is_empty()||self.mc=="."||self.mc==".."||self.mc.len()>80||!self.mc.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'.'|b'-'|b'_'|b'+')){self.mc="1.21.4".into();}}
  fn key(&self)->String {format!("{}-{}",if self.neo{"neoforge"}else if self.forge{"forge"}else if self.quilt{"quilt"}else if self.fabric{"fabric"}else{"vanilla"},self.mc.replace(|c:char|!c.is_ascii_alphanumeric()&&c!='.'&&c!='-',"_"))}
@@ -184,7 +184,7 @@ impl App {
     }
    }
    let mut milestones=Vec::new();
-   let result=engine::launch_with_server(&base().join("runtime"),&cfg.instance,cfg.ram,cfg.smart_ram,cfg.zgc,cfg.profile,cfg.apply_profile_on_launch,cfg.core,Some(&a),&cfg.mc,cfg.fabric,cfg.quilt,cfg.forge,cfg.neo,active_sessions,cfg.background_fps,server.as_deref(),cfg.play_cds,|s|{
+   let result=engine::launch_with_server(&base().join("runtime"),&cfg.instance,cfg.ram,cfg.smart_ram,cfg.zgc,cfg.profile,cfg.apply_profile_on_launch,cfg.core,Some(&a),&cfg.mc,cfg.fabric,cfg.quilt,cfg.forge,cfg.neo,active_sessions,cfg.background_fps,server.as_deref(),|s|{
     if let Some(i)=s.strip_prefix("VENBU_MARK ").and_then(|v|v.parse::<usize>().ok()){
      if i<engine::GAME_MARKERS.len(){milestones.push((i,phase_start.elapsed()));}
      return
@@ -218,7 +218,7 @@ impl App {
    let slowest=timings.iter().max_by_key(|(_,d)|*d).map(|(label,time)|format!("{label} {:.1} s",time.as_secs_f64())).unwrap_or_default();
    let mut details=format!("\n\nFAST LAUNCH · {:.2} s\n",total.as_secs_f64());
    for (name,elapsed) in &timings{details.push_str(&format!("{name}: {:.2} s\n",elapsed.as_secs_f64()));}
-   let r=result.map_err(|e|{let reverted=if updated_receipts.is_empty()||!(stage.starts_with("Sprawdzanie zgodności modów")||stage.starts_with("Sprawdzanie startu procesu gry")||stage.starts_with("Oczekiwanie na okno Minecraft")||stage.starts_with("Krytyczna awaria wątku gry")||stage.starts_with("Ponowny start z wyłączonymi optymalizacjami")){String::new()}else{engine::rollback_recent_updates(&cfg.instance,&cfg.mc,loader,&updated_receipts)};format!("{stage}: {e}{details}\n{reverted}")}).and_then(|watch|watch.map(|rx|{let message=if stage.contains("nie potwierdzono responsywnego okna"){format!("Minecraft: nie potwierdzono responsywnego okna. Proces jest nadal monitorowany.\n{details}")}else{format!("Uruchomiono proces gry · {:.1} s · {slowest}{details}",total.as_secs_f64())};(message,rx,LaunchMeasurement{parallel,mc:cfg.mc.clone(),total,stages:timings,milestones,confirmed:!stage.contains("nie potwierdzono responsywnego okna")})}).ok_or_else(||"Nie otrzymano potwierdzenia procesu Minecraft".to_owned()));
+   let r=result.map_err(|e|{let reverted=if updated_receipts.is_empty()||!(stage.starts_with("Sprawdzanie zgodności modów")||stage.starts_with("Sprawdzanie startu procesu gry")||stage.starts_with("Oczekiwanie na okno Minecraft")||stage.starts_with("Krytyczna awaria wątku gry")||stage.starts_with("Ponowny start z wyłączonymi optymalizacjami")){String::new()}else{engine::rollback_recent_updates(&cfg.instance,&cfg.mc,loader,&updated_receipts)};format!("{stage}: {e}{details}\n{reverted}")}).and_then(|watch|watch.map(|rx|{let message=if stage.contains("nie potwierdzono responsywnego okna"){format!("{}\n{details}",pending_window_report(&milestones,cfg.language==i18n::Language::Pl))}else{format!("Uruchomiono proces gry · {:.1} s · {slowest}{details}",total.as_secs_f64())};(message,rx,LaunchMeasurement{parallel,mc:cfg.mc.clone(),total,stages:timings,milestones,confirmed:!stage.contains("nie potwierdzono responsywnego okna")})}).ok_or_else(||"Nie otrzymano potwierdzenia procesu Minecraft".to_owned()));
    let _=tx.send(Event::GameStarted(r,cfg.instance.clone()));
   });
  }
@@ -317,10 +317,11 @@ impl eframe::App for App {fn update(&mut self,ctx:&egui::Context,_:&mut eframe::
  match result{
  Err(e)=>{self.sessions.failed(ctx);self.status_page=0;self.status_open=true;if e.contains(mod_library::FOREIGN_LAUNCHER_MESSAGE){self.foreign_repair=Some(launch_dir.clone());}self.launch_diagnostic=Some(launch_dir);self.status=e;},
  Ok((message,watch,measurement))=>{
+  let pending=!measurement.confirmed;
   self.launch_history.push_front(measurement);self.launch_history.truncate(12);
   self.status=format!("{message}\n{}: {}",tr("Folder sesji"),launch_dir.display());
   self.launch_diagnostic=Some(launch_dir.clone());
-  let pending=message.contains("nie potwierdzono responsywnego okna");if pending{self.status_open=true;self.status_page=0;}
+  if pending{self.status_open=true;self.status_page=0;}
   self.sessions.register(ctx,launch_dir,watch,self.cfg.close&&self.settings_error.is_none()&&!pending,self.cfg.reopen_after_game);
  }
  }
@@ -543,8 +544,6 @@ impl App{
     });
     changed|=ui_shell::toggle(ui,if pl{"Lekki GRAJ+ · bez paczek i shaderów"}else{"Light PLAY+ · skip packs and shaders"},&mut self.cfg.light_session);
     changed|=ui_shell::toggle(ui,if pl{"Przygotuj profil Fabric w tle"}else{"Preload Fabric profile"},&mut self.cfg.warm_start);
-    changed|=ui_shell::toggle(ui,if pl{"GRAJ · pamięć klas Javy (test)"}else{"PLAY · Java class cache (experimental)"},&mut self.cfg.play_cds);
-    if self.cfg.play_cds{ui.small(if pl{"Fabric, Java 21 i G1. Zamknij grę normalnie, aby zapisać klasy na kolejny start. Pierwsze zamknięcie może potrwać dłużej."}else{"Fabric, Java 21 and G1. Exit normally to store classes for the next launch. The first exit may take longer."});}
     ui.small(if pl{"Zmiany dotyczą kolejnego uruchomienia."}else{"Changes apply on the next launch."});
    });
    ui.vertical(|ui|{
@@ -799,6 +798,33 @@ mod worker_queue_tests{
  }
 }
 
+fn pending_window_report(milestones:&[(usize,std::time::Duration)],pl:bool)->String{
+ let mut message=if pl{
+  String::from("Minecraft nadal działa. Nie potwierdzono responsywnego okna. Nie uruchamiaj drugiej kopii.\n")
+ }else{
+  String::from("Minecraft is still running. No responsive game window was confirmed. Do not start a second copy.\n")
+ };
+ let last=milestones.iter().rev().find_map(|&(i,t)|engine::GAME_MARKERS.get(i).map(|&(_,polish,english)|(if pl{polish}else{english},t)));
+ match last{
+  Some((label,t))=>message.push_str(&format!("{} · {label} (+{:.1} s)",if pl{"Ostatni wykryty etap"}else{"Last detected stage"},t.as_secs_f64())),
+  None=>message.push_str(if pl{"Brak rozpoznanych etapów w logu gry."}else{"No recognized startup stages in the game log."})
+ }
+ message.push_str(if pl{"\nLog w folderze sesji: venbu-game.log"}else{"\nSession log: venbu-game.log"});
+ message
+}
+#[test]
+fn legacy_class_cache_setting_is_ignored(){
+ let cfg:Config=serde_json::from_str(r#"{"play_cds":true,"warm_start":true}"#).unwrap();
+ assert!(cfg.warm_start);
+ assert!(serde_json::to_value(cfg).unwrap().get("play_cds").is_none());
+}
+#[test]
+fn pending_window_reports_last_observation_without_claiming_success(){
+ let t=std::time::Duration::from_secs(68);
+ let pl=pending_window_report(&[(0,t),(4,t),(99,t)],true);
+ assert!(pl.contains("LWJGL")&&pl.contains("68.0")&&pl.contains("venbu-game.log"));
+ assert!(pending_window_report(&[],false).contains("No recognized"));
+}
 struct LaunchMeasurement{
  parallel:bool,mc:String,total:std::time::Duration,
  stages:Vec<(&'static str,std::time::Duration)>,milestones:Vec<(usize,std::time::Duration)>,confirmed:bool
