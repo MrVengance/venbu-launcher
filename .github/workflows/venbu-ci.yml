@@ -49,24 +49,11 @@ jobs:
         with:
           gradle-version: '8.12'
           cache-read-only: ${{ github.event_name != 'push' || !(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/develop/')) }}
-      - name: Validate optional Java 21 class sharing on Windows
+      - name: Guard against reintroducing experimental archive flags
         run: |
-          $dir = Join-Path $env:RUNNER_TEMP 'Venbu CDS test'
-          New-Item -ItemType Directory -Force $dir | Out-Null
-          Push-Location $dir
-          try {
-            'public class VenbuProbe { public static void main(String[] args) { System.out.println("VENBU_PROBE_OK"); } }' | Set-Content VenbuProbe.java -Encoding ascii
-            javac VenbuProbe.java
-            if ($LASTEXITCODE) {throw 'Probe compile failed'}
-            jar --create --file probe.jar VenbuProbe.class
-            if ($LASTEXITCODE) {throw 'Probe packaging failed'}
-            $flags = @('-Xshare:auto','-XX:+AutoCreateSharedArchive',"-XX:SharedArchiveFile=$dir/cache.jsa",'-XX:+UseG1GC','-Xlog:class+load=info','-cp','probe.jar','VenbuProbe')
-            foreach ($pass in 1,2) {
-              $out = java @flags 2>&1 | Out-String
-              if ($LASTEXITCODE -ne 0 -or $out -notmatch 'VENBU_PROBE_OK' -or !(Test-Path cache.jsa)) {throw "CDS probe failed on pass $pass"}
-              if ($pass -eq 2 -and $out -notmatch 'VenbuProbe source: shared objects file') {throw 'CDS archive was not reused'}
-            }
-          } finally { Pop-Location }
+          if (Select-String -Quiet -Path src/engine.rs -Pattern 'AutoCreateSharedArchive|ArchiveClassesAtExit|SharedArchiveFile=') {
+            throw 'Unexpected application archive flag in the game launcher'
+          }
       - name: Standalone Java unit tests
         run: |
           New-Item -ItemType Directory -Force .ci-java-tests | Out-Null
@@ -137,7 +124,7 @@ jobs:
           $raw=[IO.File]::ReadAllText((Resolve-Path $path))
           $pattern='(?m)(^name = "venbu-launcher"\r?\nversion = ")2\.9\.23(")'
           if ([regex]::Matches($raw,$pattern).Count -ne 1) { throw 'Unexpected root package in pinned lockfile' }
-          $raw=[regex]::Replace($raw,$pattern,'${1}3.3.6${2}')
+          $raw=[regex]::Replace($raw,$pattern,'${1}3.3.7${2}')
           [IO.File]::WriteAllText((Join-Path (Get-Location) 'Venbu-Rust-0.13/Venbu-Rust-0.13/Cargo.lock'),$raw,[Text.UTF8Encoding]::new($false))
 
       - name: Apply targeted serde_json security update
