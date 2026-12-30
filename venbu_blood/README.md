@@ -1,4 +1,4 @@
-# Venbu Blood 0.1.0 – Windows x64 Preview
+# Venbu Blood 0.2.0 – Windows x64 Preview
 
 Ta gałąź zawiera eksperymentalną wersję hybrydową Venbu 3.4.0.
 Skrypt prepare.py stosuje zmiany wyłącznie w kopii roboczej do kompilacji.
@@ -31,3 +31,9 @@ Testy bez logowania nie obejmują Microsoft OAuth ani wejścia do gry.
 Kolejne argumenty to RAM całkowity i dostępny w GiB, liczba modów, limit GiB,
 Smart RAM (0/1), wersja Java, ZGC (0/1), liczba innych sesji, suma ich
 zarezerwowanej pamięci w GiB i liczba logicznych CPU.
+
+## Wyniki 0.2.0
+
+[Windows CI](https://github.com/MrVengance/venbu-launcher/actions/runs/52786690651) — 90 wybranych testów, instalacja oraz okno z Mesa llvmpipe. Test blood_asset_equivalence porównał kolejno skanowanie 4096 plików w 64 katalogach na jednym wątku przy rozgrzanej pamięci podręcznej. Górna mediana z 10 prób wyniosła 51,596 ms dla odczytu metadanych po ścieżce i 4,036 ms dla odczytu grupowego. Nie jest to pomiar czasu startu Minecrafta.
+
+Program przechowuje do 32 zweryfikowanych planów RAM w pamięci, grupuje odczyty metadanych, przygotowuje mody podczas oczekiwania na paczki GRAJ+ i ogranicza rozmiar bufora dla małych plików. Instalacja aktualizuje tylko wydanie Blood.
