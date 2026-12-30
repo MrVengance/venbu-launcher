@@ -45,7 +45,10 @@ jobs:
           jar cfm core/build/libs/venbu-universal-agent.jar mf -C classes .
           cargo generate-lockfile
           ../../packaging/Collect-Rust-Notices.ps1
-          cargo test --locked performance::
+          $env:CARGO_PROFILE_RELEASE_LTO='false'
+          $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS='16'
+          $env:CARGO_PROFILE_RELEASE_OPT_LEVEL='1'
+          cargo test --release --locked performance::
           cargo build --locked --release
           Copy-Item target/release/venbu-launcher.exe ../../venbu_blood/stage/VenbuBloodLauncher.exe
           Copy-Item src/resolved_notices.txt ../../venbu_blood/stage
@@ -58,12 +61,20 @@ jobs:
           $exe = "$env:LOCALAPPDATA/Programs/VenbuBlood/VenbuBloodLauncher.exe"
           $p = Start-Process $exe -ArgumentList '--blood-test' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw 'Blood integration failed' }
-          $p = Start-Process $exe -PassThru
+          # Hosted Windows runners have no hardware OpenGL. Do not ship these libraries.
+          Invoke-WebRequest 'https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z' -OutFile mesa.7z
+          if ((Get-FileHash mesa.7z).Hash -ne '13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c') { throw 'Mesa checksum' }
+          7z x mesa.7z -omesa -y | Out-Null
+          $gl = Get-ChildItem mesa -Filter opengl32.dll -Recurse | Where-Object { $_.Directory.Name -eq 'x64' } | Select-Object -First 1
+          if (!$gl) { throw 'OpenGL driver missing' }
+          Copy-Item "$($gl.DirectoryName)/*.dll" (Split-Path $exe)
+          $env:GALLIUM_DRIVER='llvmpipe'
+          $p = Start-Process $exe -PassThru -RedirectStandardError "$pwd/gui.log"
           try {
             for ($i=0; $i -lt 30; $i++) {
               Start-Sleep 1
               $p.Refresh()
-              if ($p.HasExited) { throw 'GUI exited' }
+              if ($p.HasExited) { Get-Content gui.log; throw "GUI exited $($p.ExitCode)" }
               if ($p.MainWindowHandle -ne 0 -and $p.Responding) { break }
             }
             if (!$p.MainWindowHandle -or !$p.Responding) { throw 'GUI unavailable' }
