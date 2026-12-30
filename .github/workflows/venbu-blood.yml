@@ -21,3 +21,54 @@ jobs:
           Expand-Archive compiler.zip compiler
           $env:PATH = (Get-ChildItem compiler -Recurse -Filter blood.exe | Select-Object -First 1).DirectoryName + ';' + $env:PATH
           ./venbu_blood/test-windows.ps1
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Compile hybrid launcher and install preview
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python venbu_blood/prepare.py
+          Invoke-WebRequest https://github.com/MrVengance/venbu-launcher/releases/download/v3.4.0/venbu-windows-x64.zip -OutFile base.zip
+          if ((Get-FileHash base.zip).Hash -ne 'b59ba3927a74d5115abb5015f094f886bcc7cebf8464b320ca8b70733721883d') { throw 'Checksum' }
+          Expand-Archive base.zip base
+          mkdir venbu_blood/stage
+          Copy-Item base/core-versions venbu_blood/stage -Recurse
+          Copy-Item LICENSE,THIRD_PARTY_NOTICES.md,venbu_blood/VenbuBlood.exe venbu_blood/stage
+          pushd Venbu-Rust-0.13/Venbu-Rust-0.13
+          New-Item core/build/libs -ItemType Directory -Force
+          Copy-Item ../../base/core-versions/venbu-core-1.21.4.jar core/build/libs/venbu-core-1.5.8.jar
+          javac --release 8 -d classes core/src/universal/java/pl/venbu/universal/UniversalAgent.java
+          'Premain-Class: pl.venbu.universal.UniversalAgent' | Set-Content mf -Encoding ascii
+          jar cfm core/build/libs/venbu-universal-agent.jar mf -C classes .
+          cargo generate-lockfile
+          ../../packaging/Collect-Rust-Notices.ps1
+          cargo test --locked performance::
+          cargo build --locked --release
+          Copy-Item target/release/venbu-launcher.exe ../../venbu_blood/stage/VenbuBloodLauncher.exe
+          Copy-Item src/resolved_notices.txt ../../venbu_blood/stage
+          popd
+          choco install nsis -y --no-progress
+          cd venbu_blood
+          & 'C:/Program Files (x86)/NSIS/makensis.exe' setup.nsi
+          $p = Start-Process ./Venbu-Blood-Setup-0.1.0-x64.exe -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw 'Installation failed' }
+          $exe = "$env:LOCALAPPDATA/Programs/VenbuBlood/VenbuBloodLauncher.exe"
+          $p = Start-Process $exe -ArgumentList '--blood-test' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw 'Blood integration failed' }
+          $p = Start-Process $exe -PassThru
+          try {
+            for ($i=0; $i -lt 30; $i++) {
+              Start-Sleep 1
+              $p.Refresh()
+              if ($p.HasExited) { throw 'GUI exited' }
+              if ($p.MainWindowHandle -ne 0 -and $p.Responding) { break }
+            }
+            if (!$p.MainWindowHandle -or !$p.Responding) { throw 'GUI unavailable' }
+          } finally { if (!$p.HasExited) { $p.Kill() } }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Venbu-Blood-Preview
+          path: venbu_blood/Venbu-Blood-Setup-0.1.0-x64.exe
