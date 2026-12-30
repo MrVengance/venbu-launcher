@@ -1,0 +1,5 @@
+Package {
+    name: "venbu_blood"
+    version: "0.1.0"
+    entry: "venbu_blood.main"
+}
