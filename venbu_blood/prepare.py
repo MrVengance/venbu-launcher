@@ -25,3 +25,17 @@ fn main()->eframe::Result {
 edit('engine',('let plan=crate::performance::configured_plan(total,available,context_files.len(),limit,smart_ram,zgc);',
 '''let plan=crate::blood::plan(total,available,context_files.len(),limit,smart_ram,major,zgc)?;'''))
 (src/'blood.rs').write_bytes(Path(__file__).with_name('bridge.rs').read_bytes())
+edit('engine',('fn observe_assets(','''#[cfg(windows)]
+include!("blood_fast.rs");
+fn observe_assets('''),
+('   let mut path=PathBuf::new();\n   for ((hash,_),slot) in chunk.iter().zip(slots){','''   #[cfg(windows)]
+   {observe_chunk(root,chunk,slots);}
+   #[cfg(not(windows))]
+   let mut path=PathBuf::new();
+   #[cfg(not(windows))]
+   for ((hash,_),slot) in chunk.iter().zip(slots){'''))
+(src/'blood_fast.rs').write_bytes(Path(__file__).with_name('fast.rs').read_bytes())
+edit('mod_library',('let meta=match plain(&path){Ok(m)=>m,Err(_)=>continue};','''let Ok(meta)=e.metadata() else {continue};
+  if meta.file_type().is_symlink(){continue}
+  #[cfg(windows)] {use std::os::windows::fs::MetadataExt;if meta.file_attributes()&0x400!=0{continue}}'''),
+('if recursive{rows.push(read_mod_row(path));}else{pending.push(path);}', 'pending.push(path);'))
