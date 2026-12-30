@@ -39,3 +39,20 @@ edit('mod_library',('let meta=match plain(&path){Ok(m)=>m,Err(_)=>continue};',''
   if meta.file_type().is_symlink(){continue}
   #[cfg(windows)] {use std::os::windows::fs::MetadataExt;if meta.file_attributes()&0x400!=0{continue}}'''),
 ('if recursive{rows.push(read_mod_row(path));}else{pending.push(path);}', 'pending.push(path);'))
+# Copy independent mods while the previous session's pack worker finishes.
+p=src/'instances.rs'
+s=p.read_text(encoding="utf-8")
+a=s.index(' if !light{',s.index('completed("GRAJ+ · ustawienia")'))
+b=s.index(' let mods=source.join("mods");',a)
+c=s.index(' let managed=source.join("venbu-core-managed");',b)
+packs=s[a:b].replace('rx.recv_timeout(std::time::Duration::from_secs(8))','rx.recv_timeout(std::time::Duration::from_secs(8).saturating_sub(pack_wait.elapsed()))')
+s=s[:a]+' let pack_wait=std::time::Instant::now();\n'+s[b:c]+packs+s[c:]
+p.write_text(s,encoding="utf-8")
+edit('instances',('let m=safe(&entry.path())?;', '''let m=entry.metadata()?;
+  if m.file_type().is_symlink(){return Err(invalid("Symbolic link"))}
+  #[cfg(windows)] {use std::os::windows::fs::MetadataExt;if m.file_attributes()&0x400!=0{return Err(invalid("Reparse point"))}}'''),
+('let mut buffer=vec![0u8;256*1024];','let mut buffer=vec![0u8;batch.iter().map(|j|j.size).max().unwrap_or(1).clamp(1,256*1024) as usize];'))
+edit('engine',('let mut hashes=std::collections::BTreeMap::<&str,Option<u64>>::new();','let mut hashes=std::collections::HashMap::<&str,Option<u64>>::with_capacity(objects.len());'),
+('Ok(hashes.into_iter().map(|(h,n)|(h.to_owned(),n)).collect())','''let mut sorted=hashes.into_iter().collect::<Vec<_>>();
+ sorted.sort_unstable_by_key(|x|x.0);
+ Ok(sorted.into_iter().map(|(h,n)|(h.to_owned(),n)).collect())'''))
