@@ -56,3 +56,42 @@ edit('engine',('let mut hashes=std::collections::BTreeMap::<&str,Option<u64>>::n
 ('Ok(hashes.into_iter().map(|(h,n)|(h.to_owned(),n)).collect())','''let mut sorted=hashes.into_iter().collect::<Vec<_>>();
  sorted.sort_unstable_by_key(|x|x.0);
  Ok(sorted.into_iter().map(|(h,n)|(h.to_owned(),n)).collect())'''))
+# 0.3.0
+(src/'blood_launch.rs').write_bytes(Path(__file__).with_name('launch.rs').read_bytes())
+edit('engine',('pub fn versions()->R<Vec<(String,String)>> {let c=client()?;let m=json(&c,"https://piston-meta.mojang.com/mc/game/version_manifest_v2.json")?;', '''include!("blood_launch.rs");
+pub fn versions()->R<Vec<(String,String)>> {let c=client()?;let bytes=fetch_manifest(&c)?;
+ let m:Value=serde_json::from_slice(&bytes)?;
+ if m["versions"].is_array(){if let Ok(mut slot)=CATALOG_BYTES.lock(){*slot=Some((std::time::Instant::now(),bytes.into()));}}
+ '''),
+('''let mut bytes=Vec::new();c.get("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json").send()?.error_for_status()?.take(MANIFEST_LIMIT+1).read_to_end(&mut bytes)?;
+ if bytes.len() as u64>MANIFEST_LIMIT{return Err("Version manifest exceeds size limit".into())}
+ let v:Value=serde_json::from_slice(&bytes)?;''','''let (bytes,v)=if let Some(hit)=catalog_match(mc){hit}else{
+  let raw=fetch_manifest(c)?;
+  let v:Value=serde_json::from_slice(&raw)?;
+  (std::sync::Arc::<[u8]>::from(raw),v)
+ };'''),
+('''let mut index:Value=serde_json::from_slice(&raw)?;
+ let jobs=asset_jobs(index["objects"].as_object().ok_or("Assets missing")?)?;''','''let AssetPlan{mut index,jobs}=decode_index(&raw)?;'''))
+edit('engine',('''  // Use the existing JAR worker, keeping the library worker budget unchanged.
+  let game=scope.spawn(||->Result<_,String>{
+   download(&c,game_url,&jar,game_hash).map_err(|e|e.to_string())?;
+   prepare_asset_index(&c,index,&ip,reuse).map_err(|e|format!("Indeks zasobów: {e}"))
+  });
+  let libraries=verify_libraries(&c,&library_jobs,active_sessions);
+  let result=game.join().map_err(|_|"Game verification worker stopped")?;
+  libraries?;
+  Ok(result?)''','''  let read_index=||prepare_asset_index(&c,index,&ip,reuse).map_err(|e|format!("Indeks zasobów: {e}"));
+  let parallel=active_sessions==0 && crate::performance::logical_cpus()>=6 && crate::performance::memory().1>=6;
+  let index_worker=if parallel {std::thread::Builder::new().name("blood-index".into()).spawn_scoped(scope,read_index).ok()}else{None};
+  let client_ref=&c;let jar_ref=&jar;
+  let game=scope.spawn(move||->Result<_,String>{
+   download(client_ref,game_url,jar_ref,game_hash).map_err(|e|e.to_string())?;
+   match index_worker {
+    Some(worker)=>worker.join().map_err(|_|"Asset index worker stopped".to_string())?,
+    None=>read_index()
+   }
+  });
+  let libraries=verify_libraries(&c,&library_jobs,active_sessions);
+  let result=game.join().map_err(|_|"Game verification worker stopped")?;
+  libraries?;
+  Ok(result?)'''))
