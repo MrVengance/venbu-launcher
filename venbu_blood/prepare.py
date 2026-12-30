@@ -3,11 +3,11 @@ from pathlib import Path
 src = Path(__file__).resolve().parents[1]/'Venbu-Rust-0.13'/'Venbu-Rust-0.13'/'src'
 def edit(name, *pairs):
     p=src/(name+'.rs')
-    s=p.read_text()
+    s=p.read_text(encoding="utf-8")
     for before, after in pairs:
         assert before in s, (name,before)
         s=s.replace(before,after)
-    p.write_text(s)
+    p.write_text(s,encoding="utf-8")
 edit('singleton', ('VenbuLauncher-', 'VenbuBlood-'), ('Venbu Launcher','Venbu Blood'))
 edit('guardian', ('"Venbu Launcher"', '"Venbu Blood"'))
 edit('ui_shell', ('new("VENBU").size(23.)','new("VENBU BLOOD").size(17.)'))
