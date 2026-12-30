@@ -1,6 +1,6 @@
 Unicode True
-Name "Venbu Blood Preview 0.1.0"
-OutFile "Venbu-Blood-Setup-0.1.0-x64.exe"
+Name "Venbu Blood Preview 0.2.0"
+OutFile "Venbu-Blood-Setup-0.2.0-x64.exe"
 InstallDir "$LOCALAPPDATA\Programs\VenbuBlood"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
