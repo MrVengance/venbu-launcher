@@ -48,7 +48,7 @@ jobs:
           $env:CARGO_PROFILE_RELEASE_LTO='false'
           $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS='16'
           $env:CARGO_PROFILE_RELEASE_OPT_LEVEL='1'
-          cargo test --release --locked performance::
+          cargo test --release --locked performance:: mod_library:: engine::blood_asset_equivalence engine::asset -- --nocapture
           cargo build --locked --release
           Copy-Item target/release/venbu-launcher.exe ../../venbu_blood/stage/VenbuBloodLauncher.exe
           Copy-Item src/resolved_notices.txt ../../venbu_blood/stage
@@ -56,7 +56,7 @@ jobs:
           choco install nsis -y --no-progress
           cd venbu_blood
           & 'C:/Program Files (x86)/NSIS/makensis.exe' setup.nsi
-          $p = Start-Process ./Venbu-Blood-Setup-0.1.0-x64.exe -ArgumentList '/S' -Wait -PassThru
+          $p = Start-Process ./Venbu-Blood-Setup-0.2.0-x64.exe -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw 'Installation failed' }
           $exe = "$env:LOCALAPPDATA/Programs/VenbuBlood/VenbuBloodLauncher.exe"
           $p = Start-Process $exe -ArgumentList '--blood-test' -Wait -PassThru
@@ -82,4 +82,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Venbu-Blood-Preview
-          path: venbu_blood/Venbu-Blood-Setup-0.1.0-x64.exe
+          path: venbu_blood/Venbu-Blood-Setup-0.2.0-x64.exe
