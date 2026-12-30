@@ -1,23 +1,33 @@
-# Venbu Blood 0.1.0
+# Venbu Blood 0.1.0 – Windows x64 Preview
 
-Eksperymentalny moduł konsolowy na bazie src/performance.rs z Venbu v3.4.0.
-Wylicza rozmiar sterty, flagi GC i maksymalną liczbę równoległych zadań.
-Nie czyta profili ani tokenów, nie zapisuje konfiguracji i nie aktualizuje Venbu.
-Oryginalny launcher w sąsiednim katalogu pozostaje wersją Rust.
-GUI, konta, pobieranie plików, start gry, GRAJ+, instalator i aktualizacje nie zostały jeszcze przeniesione.
+Ta gałąź zawiera eksperymentalną wersję hybrydową Venbu 3.4.0.
+Skrypt prepare.py stosuje zmiany wyłącznie w kopii roboczej do kompilacji.
+Sam cargo build w oryginalnym katalogu bez tego kroku buduje zwykłe Venbu.
 
-## Uruchomienie
+## Co działa w jakim języku
 
-Z Blood 0.0.21 i Clang 16+ w katalogu venbu_blood:
+* main.blood oblicza stertę JVM, limity pracowników i opcje GC.
+* bridge.rs przekazuje modułowi Blood wyłącznie parametry liczbowe i porównuje wynik Xms/Xmx z algorytmem 3.4.0. Brak planera lub rozbieżność zatrzymuje start.
+* Rust zachowuje GUI eframe, logowanie, zarządzanie instancjami, pobieranie, wykrywanie aktywnych sesji, wybór GC i uruchamianie gry. Moduły Fabric oraz agent JVM pozostają w Javie.
+* Pliki programu znajdują się w %LOCALAPPDATA%/Programs/VenbuBlood, dane w %LOCALAPPDATA%/VenbuBlood. Brak automatycznej migracji kont. Aktualizacje zwykłego Venbu są wyłączone w wydaniu Blood.
+* Po instalacji uruchom skrót Venbu Blood. VenbuBlood.exe to pomocniczy program konsolowy. Główny plik to VenbuBloodLauncher.exe.
+* Odinstalowanie pozostawia dane użytkownika. Nie używaj folderu istniejącej instancji do testów.
+
+## Budowanie
+
+W świeżej kopii gałęzi wykonaj kroki z .github/workflows/venbu-blood.yml.
+Blood 0.0.21, Windows x64, Clang, MSVC, Rust, JDK 21, Python 3 i NSIS.
+Użyj osobnego checkoutu, ponieważ prepare.py modyfikuje źródła w miejscu.
+Test integracji: VenbuBloodLauncher.exe --blood-test (kod 0 oznacza poprawny wynik).
+Testy bez logowania nie obejmują Microsoft OAuth ani wejścia do gry.
+
+## Test samego planera
 
     blood check
     blood test --engine vm
     blood build --dev -o VenbuBlood.exe
     .\VenbuBlood.exe 32 24 120 8 1 21 1 0 0 28
 
-Kolejno podaj RAM całkowity i dostępny w GiB, liczbę modów, limit GiB,
-Smart RAM (0/1), wersję Java, ZGC (0/1), liczbę innych sesji, sumę ich
-zarezerwowanej pamięci w GiB i liczbę logicznych CPU. Dane wpisujesz ręcznie.
-Pierwsza linia wyniku to limit pracowników przy co najmniej 12 zadaniach.
-Druga zawiera opcje JVM. Kod wyjścia 2 oznacza nieprawidłowe dane.
-Jak w 3.4.0 minimalna sterta to 2 GiB nawet przy niższej dostępnej pamięci.
+Kolejne argumenty to RAM całkowity i dostępny w GiB, liczba modów, limit GiB,
+Smart RAM (0/1), wersja Java, ZGC (0/1), liczba innych sesji, suma ich
+zarezerwowanej pamięci w GiB i liczba logicznych CPU.
